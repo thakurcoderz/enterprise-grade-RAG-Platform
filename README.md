@@ -48,13 +48,22 @@ source .venv/bin/activate
 uvicorn ragplatform.api.app:app --reload
 ```
 
+### Database migrations (Alembic)
+
+```bash
+source .venv/bin/activate
+export RAG_POSTGRES__DSN="postgresql+asyncpg://rag:rag@localhost:5432/rag"
+alembic upgrade head                          # apply migrations
+alembic revision --autogenerate -m "message"  # generate after model changes
+```
+
 ### Quality gates
 
 ```bash
 source .venv/bin/activate
 ruff check .
 mypy src
-pytest
+pytest          # integration tests auto-detect the Docker socket; skip if unavailable
 ```
 
 ## Project layout

@@ -25,7 +25,8 @@ data = [
     "sqlalchemy[asyncio]>=2.0",
     "asyncpg>=0.30",
     "alembic>=1.14",
-    "pypdf>=5.1",
+    # markitdown converts PDF/DOCX/PPTX/XLSX/HTML/etc. to clean markdown in one library.
+    "markitdown[pdf,docx,pptx,xlsx]>=0.0.1a3",
 ]
 # Embeddings, vector store, retrieval (Phase 2-3)
 retrieval = [
@@ -72,6 +73,10 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM", "C4", "ASYNC"]
 ignore = ["B008"]  # FastAPI Depends() in defaults is idiomatic
 
+[tool.ruff.lint.per-file-ignores]
+# Alembic autogenerates these; don't fight its formatting.
+"src/ragplatform/db/migrations/versions/*" = ["E501"]
+
 [tool.mypy]
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
@@ -89,6 +94,9 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "integration: tests that require external services (Postgres/Redis via testcontainers)",
+]
 
 [tool.coverage.run]
 source = ["ragplatform"]
