@@ -11,10 +11,14 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 # Metadata values Pinecone accepts (str, number, bool, list[str]).
 MetadataValue = str | int | float | bool | list[str]
 Metadata = Mapping[str, MetadataValue]
+# A vector-store metadata filter: equality plus operators ($in/$eq/$ne/$or/...), so values
+# may themselves be dicts or lists. Kept loose intentionally.
+Filter = Mapping[str, Any]
 
 
 @dataclass(slots=True)
@@ -99,7 +103,7 @@ class VectorStore(ABC):
         *,
         top_k: int,
         namespace: str = "",
-        metadata_filter: Metadata | None = None,
+        metadata_filter: Filter | None = None,
         sparse_values: SparseVector | None = None,
     ) -> list[ScoredVector]:
         """Return the top_k nearest records, optionally filtered/hybridized."""

@@ -4,9 +4,11 @@ Run locally with::
 
     uvicorn rag.api.app:app --reload
 
-The app is assembled via :func:`create_app` so tests can build isolated instances.
-Provider clients (Postgres, Redis, Pinecone, OpenRouter) are attached to the app
-lifespan in later phases; Phase 0 wires only logging, middleware, and health.
+The app is assembled via :func:`create_app` so tests can build isolated instances. When
+``build_context`` is true (the default), the lifespan constructs an
+:class:`~rag.bootstrap.AppContext` from settings/.env — opening OpenRouter, Pinecone, and
+Postgres — and stashes the ingestion + RAG pipelines on ``app.state``. Tests pass
+``build_context=False`` and inject fakes onto ``app.state`` to avoid any network.
 """
 
 from __future__ import annotations
@@ -18,21 +20,30 @@ from fastapi import FastAPI
 
 from rag import __version__
 from rag.api.middleware import TraceContextMiddleware
-from rag.api.routes import health
+from rag.api.routes import health, ingest, query
 from rag.config import Settings, get_settings
 from rag.observability.logging import configure_logging, get_logger
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, build_context: bool = True) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, json_logs=settings.env != "development")
     logger = get_logger("api.app")
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
         logger.info("startup", env=settings.env, version=__version__)
-        # Later phases: open DB/Redis/Pinecone/OpenRouter clients here and stash on _app.state.
+        context = None
+        if build_context:
+            from rag.bootstrap import AppContext
+
+            context = await AppContext.create(settings)
+            app_.state.context = context
+            app_.state.rag_pipeline = context.rag_pipeline
+            app_.state.ingestion_pipeline = context.ingestion_pipeline
         yield
+        if context is not None:
+            await context.aclose()
         logger.info("shutdown")
 
     app = FastAPI(
@@ -43,6 +54,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(TraceContextMiddleware)
     app.include_router(health.router)
+    app.include_router(ingest.router)
+    app.include_router(query.router)
     return app
 
 

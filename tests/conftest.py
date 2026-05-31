@@ -21,7 +21,8 @@ def settings() -> Settings:
 
 @pytest.fixture
 def app(settings: Settings) -> FastAPI:
-    return create_app(settings)
+    # build_context=False keeps the lifespan from opening real OpenRouter/Pinecone/PG.
+    return create_app(settings, build_context=False)
 
 
 @pytest.fixture

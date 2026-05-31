@@ -17,7 +17,7 @@ from typing import Any
 from rag.config import PineconeSettings
 from rag.observability.logging import get_logger
 from rag.providers.base import (
-    Metadata,
+    Filter,
     ScoredVector,
     SparseVector,
     VectorRecord,
@@ -88,7 +88,7 @@ class PineconeVectorStore(VectorStore):
         *,
         top_k: int,
         namespace: str = "",
-        metadata_filter: Metadata | None = None,
+        metadata_filter: Filter | None = None,
         sparse_values: SparseVector | None = None,
     ) -> list[ScoredVector]:
         index = await self._ensure_ready()

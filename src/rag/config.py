@@ -50,6 +50,10 @@ class RetrievalSettings(BaseModel):
     rerank_top_n: int = 8
     dense_weight: float = Field(default=0.7, ge=0.0, le=1.0)
     confidence_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
+    # Enable the BM25 sparse leg of hybrid retrieval.
+    enable_sparse: bool = True
+    # Cross-encoder model for reranking; None falls back to identity (retrieval order).
+    reranker_model: str | None = None
 
 
 class OtelSettings(BaseModel):

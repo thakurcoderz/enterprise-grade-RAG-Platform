@@ -20,6 +20,7 @@ from rag.chunking.semantic import SemanticChunker
 from rag.domain.models import Chunk, Document
 from rag.observability.logging import get_logger
 from rag.providers.base import EmbeddingProvider, MetadataValue, VectorRecord, VectorStore
+from rag.providers.sparse import SparseEncoder
 
 _logger = get_logger("embedding.indexing")
 
@@ -35,23 +36,28 @@ class IndexingService:
         chunker: SemanticChunker,
         embedder: EmbeddingProvider,
         vector_store: VectorStore,
+        *,
+        sparse_encoder: SparseEncoder | None = None,
     ) -> None:
         self._chunker = chunker
         self._embedder = embedder
         self._store = vector_store
+        self._sparse = sparse_encoder
 
     async def index_document(self, doc: Document) -> list[Chunk]:
         spans = self._chunker.split(doc.text)
         if not spans:
             return []
 
-        vectors = await self._embedder.embed([s.text for s in spans])
+        texts = [s.text for s in spans]
+        vectors = await self._embedder.embed(texts)
+        sparse = self._sparse.encode_documents(texts) if self._sparse is not None else None
         version = self._embedder.version
         meta = doc.metadata
 
         chunks: list[Chunk] = []
         records: list[VectorRecord] = []
-        for span, values in zip(spans, vectors, strict=True):
+        for i, (span, values) in enumerate(zip(spans, vectors, strict=True)):
             chunk = Chunk(
                 document_id=doc.document_id,
                 version_id=doc.version_id,
@@ -66,6 +72,7 @@ class IndexingService:
                     id=chunk.chunk_id,
                     values=values,
                     metadata=self._chunk_metadata(chunk),
+                    sparse_values=sparse[i] if sparse is not None else None,
                 )
             )
 
@@ -92,6 +99,8 @@ class IndexingService:
             "tenant_id": m.tenant_id,
             "trust_score": m.trust_score,
             "access_policy": list(m.access_policy),
+            # Precomputed so the access filter can match "public" without "empty list" ops.
+            "access_public": len(m.access_policy) == 0,
             "created_at": m.created_at.isoformat(),
             "updated_at": m.updated_at.isoformat(),
             "embedding_version": chunk.embedding_version or "",

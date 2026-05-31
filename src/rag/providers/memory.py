@@ -17,7 +17,7 @@ from collections.abc import Sequence
 
 from rag.providers.base import (
     EmbeddingProvider,
-    Metadata,
+    Filter,
     MetadataValue,
     ScoredVector,
     SparseVector,
@@ -53,8 +53,16 @@ class HashEmbeddingProvider(EmbeddingProvider):
         return [v / norm for v in vec]
 
 
-def _matches(stored: dict[str, MetadataValue], flt: Metadata) -> bool:
+def _matches(stored: dict[str, MetadataValue], flt: Filter) -> bool:
     for key, cond in flt.items():
+        if key == "$or":
+            if not any(_matches(stored, sub) for sub in cond):
+                return False
+            continue
+        if key == "$and":
+            if not all(_matches(stored, sub) for sub in cond):
+                return False
+            continue
         value = stored.get(key)
         if isinstance(cond, dict):
             for op, operand in cond.items():
@@ -103,7 +111,7 @@ class InMemoryVectorStore(VectorStore):
         *,
         top_k: int,
         namespace: str = "",
-        metadata_filter: Metadata | None = None,
+        metadata_filter: Filter | None = None,
         sparse_values: SparseVector | None = None,
     ) -> list[ScoredVector]:
         ns = self._data.get(namespace, {})

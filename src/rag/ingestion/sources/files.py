@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 from pathlib import Path
 
 from rag.domain.models import SourceType
-from rag.ingestion.sources.base import RawDocument
+from rag.ingestion.sources.base import RawDocument, Source
 from rag.observability.logging import get_logger
 
 _logger = get_logger("ingestion.files")
@@ -36,7 +36,7 @@ def _infer_source(ext: str) -> SourceType:
     return SourceType.PLAINTEXT
 
 
-class FileSource:
+class FileSource(Source):
     """Load documents from files or directories.
 
     Args:
