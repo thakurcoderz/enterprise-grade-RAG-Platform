@@ -10,8 +10,8 @@ from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ragplatform.api.app import create_app
-from ragplatform.config import Settings
+from rag.api.app import create_app
+from rag.config import Settings
 
 
 @pytest.fixture
@@ -90,8 +90,8 @@ async def pg_session_factory(
     postgres_dsn: str,
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     """Create the schema on a fresh database and yield an async session factory."""
-    from ragplatform.db import models  # noqa: F401  (register tables on Base.metadata)
-    from ragplatform.db.base import Base, create_engine, create_session_factory
+    from rag.db import models  # noqa: F401  (register tables on Base.metadata)
+    from rag.db.base import Base, create_engine, create_session_factory
 
     engine = create_engine(postgres_dsn)
     async with engine.begin() as conn:

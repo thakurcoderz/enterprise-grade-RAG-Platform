@@ -15,4 +15,4 @@ RUN pip install --upgrade pip && pip install ".[data,retrieval,cache,observabili
 EXPOSE 8000
 
 # Default command runs the API. Override for workers/CLI.
-CMD ["uvicorn", "ragplatform.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "rag.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

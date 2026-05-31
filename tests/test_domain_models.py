@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ragplatform.domain import (
+from rag.domain import (
     Answer,
     Chunk,
     Citation,

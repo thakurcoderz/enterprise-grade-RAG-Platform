@@ -45,7 +45,7 @@ curl localhost:8000/health
 
 ```bash
 source .venv/bin/activate
-uvicorn ragplatform.api.app:app --reload
+uvicorn rag.api.app:app --reload
 ```
 
 ### Database migrations (Alembic)
@@ -69,7 +69,7 @@ pytest          # integration tests auto-detect the Docker socket; skip if unava
 ## Project layout
 
 ```
-src/ragplatform/
+src/rag/
   config.py        # env-driven settings (pydantic-settings)
   domain/          # core models: Document, Chunk, Citation, ConfidenceScore, Answer
   providers/       # OpenRouter, Pinecone, sparse encoder, reranker, cache (later phases)

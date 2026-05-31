@@ -3,7 +3,7 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ragplatform"
+name = "rag"
 version = "0.1.0"
 description = "Enterprise-grade Retrieval-Augmented Generation platform"
 readme = "README.md"
@@ -75,7 +75,7 @@ ignore = ["B008"]  # FastAPI Depends() in defaults is idiomatic
 
 [tool.ruff.lint.per-file-ignores]
 # Alembic autogenerates these; don't fight its formatting.
-"src/ragplatform/db/migrations/versions/*" = ["E501"]
+"src/rag/db/migrations/versions/*" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -84,20 +84,22 @@ strict = true
 warn_unused_ignores = true
 disallow_untyped_defs = true
 mypy_path = "src"
-packages = ["ragplatform"]
+packages = ["rag"]
 
 [[tool.mypy.overrides]]
-module = ["pinecone.*", "pinecone_text.*", "sentence_transformers.*", "ragas.*"]
+module = ["pinecone.*", "pinecone_text.*", "sentence_transformers.*", "ragas.*", "tiktoken.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "-ra"
+# Live tests are opt-in (real external APIs); exclude them from the default run.
+addopts = "-ra -m 'not live'"
 markers = [
     "integration: tests that require external services (Postgres/Redis via testcontainers)",
+    "live: tests that call real external APIs using credentials from .env (opt-in)",
 ]
 
 [tool.coverage.run]
-source = ["ragplatform"]
+source = ["rag"]
 branch = true

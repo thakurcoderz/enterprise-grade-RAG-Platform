@@ -1,0 +1,98 @@
+"""Indexing service: chunk → embed → upsert, producing chunks for the metadata store.
+
+This is the integration point wired into the ingestion pipeline as its ``chunker``
+callback. For each persisted document it:
+
+1. splits the text into :class:`~rag.chunking.semantic.ChunkSpan` s,
+2. embeds them in a batch via the :class:`EmbeddingProvider`,
+3. upserts dense vectors (+ denormalized filter metadata) into the :class:`VectorStore`
+   under the document's tenant namespace,
+4. returns :class:`~rag.domain.models.Chunk` rows (stamped with ``embedding_version``)
+   for the pipeline to persist in Postgres.
+
+Vector ids equal chunk ids, so Postgres and the vector store stay in lockstep. The chunk
+text is stored in metadata so retrieval can return content without a second DB round-trip.
+"""
+
+from __future__ import annotations
+
+from rag.chunking.semantic import SemanticChunker
+from rag.domain.models import Chunk, Document
+from rag.observability.logging import get_logger
+from rag.providers.base import EmbeddingProvider, MetadataValue, VectorRecord, VectorStore
+
+_logger = get_logger("embedding.indexing")
+
+
+def namespace_for(tenant_id: str) -> str:
+    """Vector-store namespace for a tenant (isolates multi-tenant data)."""
+    return tenant_id
+
+
+class IndexingService:
+    def __init__(
+        self,
+        chunker: SemanticChunker,
+        embedder: EmbeddingProvider,
+        vector_store: VectorStore,
+    ) -> None:
+        self._chunker = chunker
+        self._embedder = embedder
+        self._store = vector_store
+
+    async def index_document(self, doc: Document) -> list[Chunk]:
+        spans = self._chunker.split(doc.text)
+        if not spans:
+            return []
+
+        vectors = await self._embedder.embed([s.text for s in spans])
+        version = self._embedder.version
+        meta = doc.metadata
+
+        chunks: list[Chunk] = []
+        records: list[VectorRecord] = []
+        for span, values in zip(spans, vectors, strict=True):
+            chunk = Chunk(
+                document_id=doc.document_id,
+                version_id=doc.version_id,
+                ordinal=span.ordinal,
+                text=span.text,
+                embedding_version=version,
+                metadata=meta,
+            )
+            chunks.append(chunk)
+            records.append(
+                VectorRecord(
+                    id=chunk.chunk_id,
+                    values=values,
+                    metadata=self._chunk_metadata(chunk),
+                )
+            )
+
+        await self._store.upsert(records, namespace=namespace_for(meta.tenant_id))
+        _logger.info(
+            "indexed_document",
+            document_id=doc.document_id,
+            version_id=doc.version_id,
+            chunks=len(chunks),
+            embedding_version=version,
+        )
+        return chunks
+
+    @staticmethod
+    def _chunk_metadata(chunk: Chunk) -> dict[str, MetadataValue]:
+        """Denormalized, filterable metadata stored alongside the vector."""
+        m = chunk.metadata
+        return {
+            "document_id": chunk.document_id,
+            "version_id": chunk.version_id,
+            "ordinal": chunk.ordinal,
+            "text": chunk.text,
+            "source": str(m.source),
+            "tenant_id": m.tenant_id,
+            "trust_score": m.trust_score,
+            "access_policy": list(m.access_policy),
+            "created_at": m.created_at.isoformat(),
+            "updated_at": m.updated_at.isoformat(),
+            "embedding_version": chunk.embedding_version or "",
+        }

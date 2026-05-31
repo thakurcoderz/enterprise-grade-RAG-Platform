@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ragplatform.ingestion.normalize import compute_content_hash, normalize_text
+from rag.ingestion.normalize import compute_content_hash, normalize_text
 
 
 def test_normalize_unifies_newlines_and_whitespace() -> None:

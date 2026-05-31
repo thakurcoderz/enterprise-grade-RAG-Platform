@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ragplatform.domain.models import SourceType
-from ragplatform.ingestion.dedupe import ExactDeduplicator
-from ragplatform.ingestion.sources import FileSource
+from rag.domain.models import SourceType
+from rag.ingestion.dedupe import ExactDeduplicator
+from rag.ingestion.sources import FileSource
 
 
 def test_exact_deduplicator() -> None:
@@ -38,7 +38,7 @@ async def test_file_source_skips_empty(tmp_path: Path) -> None:
 
 async def test_file_source_infers_pdf_source(tmp_path: Path) -> None:
     # Source type is inferred from extension without reading the file.
-    from ragplatform.ingestion.sources.files import _infer_source
+    from rag.ingestion.sources.files import _infer_source
 
     assert _infer_source(".pdf") is SourceType.PDF
     assert _infer_source(".html") is SourceType.WEB

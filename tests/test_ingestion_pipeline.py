@@ -12,10 +12,10 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ragplatform.db.models import ChunkRow, DocumentRow, DocumentVersionRow
-from ragplatform.domain.models import Chunk, Document
-from ragplatform.ingestion.pipeline import IngestionPipeline
-from ragplatform.ingestion.sources import FileSource
+from rag.db.models import ChunkRow, DocumentRow, DocumentVersionRow
+from rag.domain.models import Chunk, Document
+from rag.ingestion.pipeline import IngestionPipeline
+from rag.ingestion.sources import FileSource
 
 pytestmark = pytest.mark.integration
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ragplatform.config import Settings
+from rag.config import Settings
 
 
 def test_defaults() -> None:
