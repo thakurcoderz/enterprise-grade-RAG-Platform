@@ -7,16 +7,17 @@ image:
 config:
   env: production
   logLevel: INFO
-  postgresDsn: postgresql+asyncpg://rag:rag@postgres:5432/rag
   redisUrl: redis://redis:6379/0
   pineconeIndex: rag-platform
   embeddingModel: openai/text-embedding-3-large
   embeddingDim: "3072"
   generationModel: anthropic/claude-sonnet-4.5
 
-# Secret values. In real clusters inject these from an external secret manager
-# (e.g. External Secrets / Vault) rather than committing them to values.
+# Secret values rendered into a Kubernetes Secret (etcd-encrypted, tighter RBAC). The
+# Postgres DSN embeds credentials, so it lives here, not in the ConfigMap. In real clusters
+# inject all of these from an external secret manager (External Secrets / Vault).
 secrets:
+  postgresDsn: postgresql+asyncpg://rag:rag@postgres:5432/rag
   openrouterApiKey: ""
   pineconeApiKey: ""
   securityTokenSecret: ""

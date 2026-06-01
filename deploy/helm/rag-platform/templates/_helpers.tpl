@@ -19,7 +19,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 - name: RAG_LOG_LEVEL
   value: {{ .Values.config.logLevel | quote }}
 - name: RAG_POSTGRES__DSN
-  value: {{ .Values.config.postgresDsn | quote }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "rag-platform.fullname" . }}-secrets
+      key: postgres-dsn
 - name: RAG_REDIS__URL
   value: {{ .Values.config.redisUrl | quote }}
 - name: RAG_PINECONE__INDEX_NAME

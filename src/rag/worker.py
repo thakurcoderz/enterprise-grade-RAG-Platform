@@ -11,11 +11,18 @@ work queue).
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import urlparse
 
 from rag.bootstrap import AppContext
 from rag.config import get_settings
 from rag.ingestion.queue import IngestWorker, RedisIngestQueue
 from rag.observability.logging import configure_logging, get_logger
+
+
+def _safe_url(url: str) -> str:
+    """Strip any credentials from a connection URL before logging."""
+    parsed = urlparse(url)
+    return f"{parsed.scheme}://{parsed.hostname or ''}:{parsed.port or ''}{parsed.path}"
 
 
 async def _run() -> None:
@@ -26,7 +33,7 @@ async def _run() -> None:
     context = await AppContext.create(settings)
     queue = RedisIngestQueue(settings.redis.url)
     worker = IngestWorker(queue, context.ingestion_pipeline)
-    logger.info("worker_started", redis=settings.redis.url)
+    logger.info("worker_started", redis=_safe_url(settings.redis.url))
     try:
         await worker.run()
     finally:
