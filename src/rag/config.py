@@ -43,6 +43,12 @@ class PostgresSettings(BaseModel):
 class RedisSettings(BaseModel):
     url: str = "redis://localhost:6379/0"
     default_ttl_seconds: int = 3600
+    # Master switch for the caching layer (PRD §4.7). When false, no cache is wired and
+    # every query/embedding hits the provider directly.
+    enabled: bool = True
+    # Per-cache TTLs; fall back to default_ttl_seconds when None.
+    embedding_ttl_seconds: int = 86_400  # embeddings are immutable per (model, text)
+    response_ttl_seconds: int = 900  # answers are corpus-version-keyed, but bound staleness
 
 
 class RetrievalSettings(BaseModel):

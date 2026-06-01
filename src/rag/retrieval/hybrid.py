@@ -45,6 +45,11 @@ class HybridRetriever:
         self._settings = settings
         self._sparse = sparse_encoder
 
+    @property
+    def embedding_version(self) -> str:
+        """Embedding model/version, folded into cache keys so re-embeds miss cleanly."""
+        return self._embedder.version
+
     async def retrieve(
         self,
         query: str,

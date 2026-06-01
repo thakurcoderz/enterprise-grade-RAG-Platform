@@ -5,18 +5,25 @@ assemble a cited :class:`Answer`. The confidence engine scores the reranked evid
 falls below ``confidence_threshold`` the pipeline returns a fallback answer with guidance
 instead of generating, so weakly-grounded queries never produce a hallucinated response.
 An empty retrieval or an "insufficient evidence" generation also yields a safe fallback.
+
+When a :class:`~rag.providers.cache.Cache` is supplied, answers are cached under a
+version-aware key (tenant + query + roles + embedding version + tenant corpus version), so a
+repeated query is served without re-retrieving or re-generating, and any ingest for the
+tenant bumps the corpus version and transparently invalidates prior answers.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+from rag.caching import corpus_version, response_cache_key
 from rag.confidence.scorer import ConfidenceScorer
 from rag.config import RetrievalSettings
 from rag.domain.models import Answer
 from rag.generation.fallback import low_confidence_answer, no_results_answer
 from rag.generation.generator import ConstrainedGenerator
 from rag.observability.logging import get_logger
+from rag.providers.cache import Cache
 from rag.providers.reranker import Reranker
 from rag.retrieval.hybrid import HybridRetriever
 
@@ -32,14 +39,53 @@ class RagPipeline:
         settings: RetrievalSettings,
         *,
         confidence_scorer: ConfidenceScorer | None = None,
+        cache: Cache | None = None,
+        response_ttl_seconds: int = 900,
     ) -> None:
         self._retriever = retriever
         self._reranker = reranker
         self._generator = generator
         self._settings = settings
         self._confidence = confidence_scorer or ConfidenceScorer()
+        self._cache = cache
+        self._response_ttl = response_ttl_seconds
 
     async def answer(
+        self,
+        query: str,
+        *,
+        tenant_id: str = "default",
+        access_roles: Sequence[str] | None = None,
+        trace_id: str | None = None,
+    ) -> Answer:
+        cache_key: str | None = None
+        if self._cache is not None and query.strip():
+            cache_key = response_cache_key(
+                tenant_id=tenant_id,
+                query=query,
+                access_roles=access_roles,
+                embedding_version=self._retriever.embedding_version,
+                corpus_version=await corpus_version(self._cache, tenant_id),
+            )
+            cached = await self._cache.get_json(cache_key)
+            if cached is not None:
+                _logger.info("response_cache_hit", tenant_id=tenant_id)
+                # The cached body is request-independent; stamp the live trace id.
+                return Answer.model_validate(cached).model_copy(update={"trace_id": trace_id})
+
+        answer = await self._answer_uncached(
+            query, tenant_id=tenant_id, access_roles=access_roles, trace_id=trace_id
+        )
+
+        if self._cache is not None and cache_key is not None:
+            await self._cache.set_json(
+                cache_key,
+                answer.model_dump(mode="json", exclude={"trace_id"}),
+                ttl_seconds=self._response_ttl,
+            )
+        return answer
+
+    async def _answer_uncached(
         self,
         query: str,
         *,

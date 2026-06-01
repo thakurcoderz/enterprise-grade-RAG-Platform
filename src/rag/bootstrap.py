@@ -19,6 +19,7 @@ from rag.embedding.service import IndexingService
 from rag.generation.generator import ConstrainedGenerator
 from rag.ingestion.pipeline import IngestionPipeline
 from rag.observability.logging import get_logger
+from rag.providers.cache import Cache, CachingEmbeddingProvider, RedisCache
 from rag.providers.openrouter import OpenRouterClient
 from rag.providers.pinecone_store import PineconeVectorStore
 from rag.providers.reranker import CrossEncoderReranker, IdentityReranker, Reranker
@@ -40,6 +41,10 @@ def build_reranker(settings: Settings) -> Reranker:
     return CrossEncoderReranker(model) if model else IdentityReranker()
 
 
+def build_cache(settings: Settings) -> Cache | None:
+    return RedisCache(settings.redis) if settings.redis.enabled else None
+
+
 @dataclass(slots=True)
 class AppContext:
     """Live application dependencies, opened at startup and closed at shutdown."""
@@ -50,34 +55,56 @@ class AppContext:
     indexing_service: IndexingService
     ingestion_pipeline: IngestionPipeline
     rag_pipeline: RagPipeline
+    cache: Cache | None
     _engine: object  # AsyncEngine; typed loosely to avoid import here
 
     @classmethod
     async def create(cls, settings: Settings | None = None) -> AppContext:
         settings = settings or get_settings()
         embedder = OpenRouterClient(settings.openrouter)
+        cache = build_cache(settings)
+        # Memoize embeddings behind the cache; generation still uses the raw client.
+        embed_provider = (
+            CachingEmbeddingProvider(
+                embedder, cache, ttl_seconds=settings.redis.embedding_ttl_seconds
+            )
+            if cache is not None
+            else embedder
+        )
+
         vector_store = PineconeVectorStore(
             settings.pinecone, dimension=settings.openrouter.embedding_dim
         )
         sparse = build_sparse_encoder(settings)
         indexing = IndexingService(
-            SemanticChunker(), embedder, vector_store, sparse_encoder=sparse
+            SemanticChunker(), embed_provider, vector_store, sparse_encoder=sparse
         )
 
         engine = create_engine(settings.postgres.dsn)
         session_factory = create_session_factory(engine)
-        ingestion = IngestionPipeline(session_factory, chunker=indexing.index_document)
+        ingestion = IngestionPipeline(
+            session_factory, chunker=indexing.index_document, cache=cache
+        )
 
         retriever = HybridRetriever(
-            embedder, vector_store, settings.retrieval, sparse_encoder=sparse
+            embed_provider, vector_store, settings.retrieval, sparse_encoder=sparse
         )
         generator = ConstrainedGenerator(embedder)
         rag_pipeline = RagPipeline(
-            retriever, build_reranker(settings), generator, settings.retrieval
+            retriever,
+            build_reranker(settings),
+            generator,
+            settings.retrieval,
+            cache=cache,
+            response_ttl_seconds=settings.redis.response_ttl_seconds,
         )
 
         await vector_store.ensure_index()
-        _logger.info("app_context_ready", embedding_model=settings.openrouter.embedding_model)
+        _logger.info(
+            "app_context_ready",
+            embedding_model=settings.openrouter.embedding_model,
+            cache_enabled=cache is not None,
+        )
         return cls(
             settings=settings,
             embedder=embedder,
@@ -85,12 +112,15 @@ class AppContext:
             indexing_service=indexing,
             ingestion_pipeline=ingestion,
             rag_pipeline=rag_pipeline,
+            cache=cache,
             _engine=engine,
         )
 
     async def aclose(self) -> None:
         await self.embedder.aclose()
         await self.vector_store.aclose()
+        if self.cache is not None:
+            await self.cache.aclose()
         from sqlalchemy.ext.asyncio import AsyncEngine
 
         if isinstance(self._engine, AsyncEngine):

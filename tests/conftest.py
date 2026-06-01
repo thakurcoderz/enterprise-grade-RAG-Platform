@@ -86,6 +86,29 @@ def postgres_dsn() -> Iterator[str]:
         container.stop()
 
 
+@pytest.fixture(scope="session")
+def redis_url() -> Iterator[str]:
+    """Start a throwaway Redis via testcontainers; skip if Docker is unavailable."""
+    _ensure_docker_env()
+    try:
+        from testcontainers.redis import RedisContainer
+    except ImportError:  # pragma: no cover
+        pytest.skip("testcontainers[redis] not installed")
+
+    try:
+        container = RedisContainer("redis:7-alpine")
+        container.start()
+    except Exception as exc:  # pragma: no cover - environment dependent
+        pytest.skip(f"Docker/Redis unavailable: {exc}")
+
+    try:
+        host = container.get_container_host_ip()
+        port = container.get_exposed_port(6379)
+        yield f"redis://{host}:{port}/0"
+    finally:
+        container.stop()
+
+
 @pytest.fixture
 async def pg_session_factory(
     postgres_dsn: str,

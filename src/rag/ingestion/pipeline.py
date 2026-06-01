@@ -17,12 +17,14 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from rag.caching import bump_corpus_version
 from rag.db.repo import DocumentRepository, IngestStatus
 from rag.domain.models import Chunk, Document, DocumentMetadata
 from rag.ingestion.dedupe import ExactDeduplicator
 from rag.ingestion.normalize import compute_content_hash, normalize_text
 from rag.ingestion.sources.base import RawDocument, Source
 from rag.observability.logging import get_logger
+from rag.providers.cache import Cache
 
 _logger = get_logger("ingestion.pipeline")
 
@@ -50,13 +52,17 @@ class IngestionPipeline:
         session_factory: async_sessionmaker[AsyncSession],
         *,
         chunker: Chunker | None = None,
+        cache: Cache | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._chunker = chunker
+        self._cache = cache
 
     async def ingest(self, source: Source) -> IngestionResult:
         result = IngestionResult()
         deduper = ExactDeduplicator()
+        # Tenants whose corpus changed, so we can invalidate their cached answers once.
+        dirty_tenants: set[str] = set()
 
         async for raw in source.load():
             doc = self._to_document(raw)
@@ -65,10 +71,13 @@ class IngestionPipeline:
                 _logger.info("batch_duplicate_skipped", source_uri=raw.source_uri)
                 continue
             try:
-                await self._persist(doc, result)
+                if await self._persist(doc, result):
+                    dirty_tenants.add(doc.metadata.tenant_id)
             except Exception as exc:  # noqa: BLE001 - isolate per-document failures
                 result.errors.append(f"{raw.source_uri}: {exc}")
                 _logger.warning("ingest_failed", source_uri=raw.source_uri, error=str(exc))
+
+        await self._invalidate(dirty_tenants)
 
         _logger.info(
             "ingest_complete",
@@ -81,7 +90,8 @@ class IngestionPipeline:
         )
         return result
 
-    async def _persist(self, doc: Document, result: IngestionResult) -> None:
+    async def _persist(self, doc: Document, result: IngestionResult) -> bool:
+        """Persist one document. Returns True when the corpus actually changed."""
         async with self._session_factory() as session, session.begin():
             repo = DocumentRepository(session)
             outcome = await repo.upsert_document(doc)
@@ -91,7 +101,7 @@ class IngestionPipeline:
                 result.new_versions += 1
             else:  # UNCHANGED
                 result.unchanged += 1
-                return
+                return False
 
             if self._chunker is not None:
                 # Align chunk ids/versions with the persisted version before storing.
@@ -99,6 +109,15 @@ class IngestionPipeline:
                 chunks = await self._chunker(persisted)
                 if chunks:
                     result.chunks_written += await repo.add_chunks(chunks)
+        return True
+
+    async def _invalidate(self, tenants: set[str]) -> None:
+        """Bump the corpus version of each changed tenant to evict stale cached answers."""
+        if self._cache is None:
+            return
+        for tenant_id in tenants:
+            version = await bump_corpus_version(self._cache, tenant_id)
+            _logger.info("corpus_version_bumped", tenant_id=tenant_id, version=version)
 
     @staticmethod
     def _to_document(raw: RawDocument) -> Document:
