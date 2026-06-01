@@ -19,6 +19,8 @@ dependencies = [
     "structlog>=24.4",
     # Prometheus metrics are exposed by core API middleware/routes (not optional).
     "prometheus-client>=0.21",
+    # Multipart file uploads on the /ingest/file endpoint.
+    "python-multipart>=0.0.12",
 ]
 
 [project.optional-dependencies]

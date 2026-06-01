@@ -38,8 +38,8 @@ async def test_file_source_skips_empty(tmp_path: Path) -> None:
 
 async def test_file_source_infers_pdf_source(tmp_path: Path) -> None:
     # Source type is inferred from extension without reading the file.
-    from rag.ingestion.sources.files import _infer_source
+    from rag.ingestion.sources.files import infer_source
 
-    assert _infer_source(".pdf") is SourceType.PDF
-    assert _infer_source(".html") is SourceType.WEB
-    assert _infer_source(".md") is SourceType.PLAINTEXT
+    assert infer_source(".pdf") is SourceType.PDF
+    assert infer_source(".html") is SourceType.WEB
+    assert infer_source(".md") is SourceType.PLAINTEXT

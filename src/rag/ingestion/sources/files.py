@@ -28,12 +28,31 @@ _MARKITDOWN_EXTS = {
 _SUPPORTED_EXTS = _PLAINTEXT_EXTS | _MARKITDOWN_EXTS
 
 
-def _infer_source(ext: str) -> SourceType:
+def infer_source(ext: str) -> SourceType:
     if ext == ".pdf":
         return SourceType.PDF
     if ext in {".html", ".htm"}:
         return SourceType.WEB
     return SourceType.PLAINTEXT
+
+
+def is_supported(ext: str) -> bool:
+    return ext.lower() in _SUPPORTED_EXTS
+
+
+def extract_file(path: Path) -> str:
+    """Extract clean text from a file (markitdown for rich formats, direct read for text).
+
+    Synchronous (markitdown is blocking); call via ``asyncio.to_thread`` from async code.
+    Reused by :class:`FileSource` and the multipart upload endpoint.
+    """
+    ext = path.suffix.lower()
+    if ext in _PLAINTEXT_EXTS:
+        return path.read_text(encoding="utf-8", errors="replace")
+    # Imported lazily so the plaintext path (and unit tests) don't require markitdown.
+    from markitdown import MarkItDown
+
+    return MarkItDown().convert(str(path)).text_content or ""
 
 
 class FileSource(Source):
@@ -77,7 +96,7 @@ class FileSource(Source):
         for path in self._iter_files():
             ext = path.suffix.lower()
             try:
-                text = await self._extract(path, ext)
+                text = await asyncio.to_thread(extract_file, path)
             except Exception as exc:  # noqa: BLE001 - skip unreadable files, keep ingesting
                 _logger.warning("extract_failed", path=str(path), error=str(exc))
                 continue
@@ -86,7 +105,7 @@ class FileSource(Source):
                 continue
             yield RawDocument(
                 text=text,
-                source=self._source_override or _infer_source(ext),
+                source=self._source_override or infer_source(ext),
                 source_uri=str(path.resolve()),
                 title=path.stem,
                 trust_score=self._trust_score,
@@ -94,16 +113,3 @@ class FileSource(Source):
                 tenant_id=self._tenant_id,
                 extra={"filename": path.name, "ext": ext},
             )
-
-    async def _extract(self, path: Path, ext: str) -> str:
-        if ext in _PLAINTEXT_EXTS:
-            return await asyncio.to_thread(path.read_text, encoding="utf-8", errors="replace")
-        return await asyncio.to_thread(self._markitdown_convert, path)
-
-    @staticmethod
-    def _markitdown_convert(path: Path) -> str:
-        # Imported lazily so the plaintext path (and unit tests) don't require markitdown.
-        from markitdown import MarkItDown
-
-        result = MarkItDown().convert(str(path))
-        return result.text_content or ""
