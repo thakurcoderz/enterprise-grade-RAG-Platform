@@ -128,5 +128,7 @@ class Answer(BaseModel):
     confidence: ConfidenceScore | None = None
     # True when the fallback policy fired (insufficient evidence, etc.).
     is_fallback: bool = False
+    # Optional guidance returned with a fallback (e.g. narrow/rephrase the query).
+    suggestions: list[str] = Field(default_factory=list)
     trace_id: str | None = None
     created_at: datetime = Field(default_factory=_utcnow)

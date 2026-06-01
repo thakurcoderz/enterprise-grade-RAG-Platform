@@ -31,7 +31,7 @@ async def _seed_pipeline() -> RagPipeline:
     await svc.index_document(
         Document(text=text, content_hash=compute_content_hash(text), metadata=meta)
     )
-    settings = RetrievalSettings(top_k=10, rerank_top_n=5)
+    settings = RetrievalSettings(top_k=10, rerank_top_n=5, confidence_threshold=0.0)
     retriever = HybridRetriever(HashEmbeddingProvider(dim=256), store, settings)
     llm = ScriptedLLM(["The deployment failed due to a database timeout [C1]."])
     return RagPipeline(retriever, IdentityReranker(), ConstrainedGenerator(llm), settings)

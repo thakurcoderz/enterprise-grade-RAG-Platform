@@ -13,6 +13,7 @@ metadata denormalized onto each vector at index time (no second datastore round-
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 
 from rag.config import RetrievalSettings
 from rag.domain.models import Chunk, DocumentMetadata, RetrievedChunk, SourceType
@@ -59,17 +60,22 @@ class HybridRetriever:
         alpha = self._settings.dense_weight
 
         dense = await self._embedder.embed_query(query)
-        dense_scaled = [v * alpha for v in dense]
 
         sparse_scaled: SparseVector | None = None
         retrievers = ["dense"]
         if self._sparse is not None:
+            # Convex weighting only when both legs are present (Pinecone hybrid):
+            # dense * alpha, sparse * (1 - alpha). Dense-only queries stay unscaled so
+            # their scores remain comparable to true cosine/dotproduct similarity.
+            dense_scaled = [v * alpha for v in dense]
             sparse = self._sparse.encode_query(query)
             sparse_scaled = SparseVector(
                 indices=sparse.indices,
                 values=[v * (1.0 - alpha) for v in sparse.values],
             )
             retrievers.append("sparse")
+        else:
+            dense_scaled = dense
 
         hits = await self._store.query(
             dense_scaled,
@@ -98,12 +104,17 @@ class HybridRetriever:
     @staticmethod
     def _to_retrieved(hit: ScoredVector, retrievers: list[str]) -> RetrievedChunk:
         m = hit.metadata
-        meta = DocumentMetadata(
-            source=SourceType(str(m.get("source", SourceType.PLAINTEXT))),
-            trust_score=float(m.get("trust_score", 0.5)),  # type: ignore[arg-type]
-            access_policy=list(m.get("access_policy", [])),  # type: ignore[arg-type]
-            tenant_id=str(m.get("tenant_id", "default")),
-        )
+        meta_kwargs: dict[str, object] = {
+            "source": SourceType(str(m.get("source", SourceType.PLAINTEXT))),
+            "trust_score": float(m.get("trust_score", 0.5)),  # type: ignore[arg-type]
+            "access_policy": list(m.get("access_policy", [])),  # type: ignore[arg-type]
+            "tenant_id": str(m.get("tenant_id", "default")),
+        }
+        # Preserve timestamps for freshness scoring (stored as ISO strings at index time).
+        for ts in ("created_at", "updated_at"):
+            if m.get(ts):
+                meta_kwargs[ts] = datetime.fromisoformat(str(m[ts]))
+        meta = DocumentMetadata(**meta_kwargs)
         chunk = Chunk(
             chunk_id=hit.id,
             document_id=str(m.get("document_id", "")),

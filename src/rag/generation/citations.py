@@ -22,6 +22,8 @@ from rag.generation.prompts import INSUFFICIENT_EVIDENCE, chunk_label
 _TAG = re.compile(r"\[C(\d+)\]")
 # Sentence splitter: break on ., !, ? followed by whitespace.
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+# A fragment made up only of citation tags (e.g. a trailing "[C1]" after a period).
+_TAGS_ONLY = re.compile(r"^(?:\[C\d+\]\s*)+$")
 
 
 def extract_tags(text: str) -> list[int]:
@@ -73,10 +75,21 @@ def validate(text: str, chunks: Sequence[RetrievedChunk]) -> CitationValidation:
         for i in sorted(seen)
     ]
 
-    # Any factual sentence without a citation tag is an uncited claim.
-    for sentence in _SENTENCE.split(stripped):
-        s = sentence.strip()
-        if s and _is_factual(s) and not _TAG.search(s):
+    # Any factual sentence without a citation tag is an uncited claim. A citation placed
+    # after the terminal punctuation ("...release. [C1]") splits into a tag-only fragment;
+    # re-attach those to the preceding sentence so they still count as cited.
+    sentences: list[str] = []
+    for raw in _SENTENCE.split(stripped):
+        s = raw.strip()
+        if not s:
+            continue
+        if _TAGS_ONLY.match(s) and sentences:
+            sentences[-1] = f"{sentences[-1]} {s}"
+        else:
+            sentences.append(s)
+
+    for s in sentences:
+        if _is_factual(s) and not _TAG.search(s):
             result.uncited_sentences.append(s)
 
     return result

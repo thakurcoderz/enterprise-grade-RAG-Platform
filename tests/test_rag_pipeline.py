@@ -21,8 +21,14 @@ def _doc(text: str) -> Document:
     return Document(text=text, content_hash=compute_content_hash(text), metadata=meta)
 
 
-async def _pipeline(store: InMemoryVectorStore, llm: ScriptedLLM) -> RagPipeline:
-    settings = RetrievalSettings(top_k=10, rerank_top_n=5)
+async def _pipeline(
+    store: InMemoryVectorStore, llm: ScriptedLLM, *, confidence_threshold: float = 0.0
+) -> RagPipeline:
+    # Default threshold 0 isolates generation behavior; the confidence gate is covered
+    # separately in test_confidence.py.
+    settings = RetrievalSettings(
+        top_k=10, rerank_top_n=5, confidence_threshold=confidence_threshold
+    )
     retriever = HybridRetriever(HashEmbeddingProvider(dim=256), store, settings)
     return RagPipeline(retriever, IdentityReranker(), ConstrainedGenerator(llm), settings)
 

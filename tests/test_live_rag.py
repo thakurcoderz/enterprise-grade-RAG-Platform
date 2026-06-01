@@ -72,9 +72,14 @@ async def test_live_rag_end_to_end() -> None:
             retriever, IdentityReranker(), ConstrainedGenerator(embedder), settings.retrieval
         )
 
-        # Wait for serverless indexing before querying.
-        for _ in range(15):
-            if await retriever.retrieve("deployment", tenant_id=tenant):
+        # Wait for serverless indexing before querying. Poll until the *relevant*
+        # chunk is visible (not just any result) so partial indexing doesn't starve
+        # the confidence gate and trip a spurious low-confidence fallback.
+        for _ in range(20):
+            hits = await retriever.retrieve(
+                "Why did the checkout deployment fail?", tenant_id=tenant
+            )
+            if any("connection pool" in h.chunk.text.lower() for h in hits):
                 break
             await asyncio.sleep(1)
 

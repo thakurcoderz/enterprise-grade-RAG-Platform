@@ -1,4 +1,13 @@
-"""Ingestion endpoint: submit documents to be normalized, chunked, embedded, and indexed."""
+"""Ingestion endpoint: submit documents to be normalized, chunked, embedded, and indexed.
+
+.. warning::
+   **UNAUTHENTICATED — do not expose externally yet.** ``tenant_id``, ``access_policy``,
+   and ``trust_score`` are client-supplied, allowing cross-tenant corpus poisoning and
+   self-asserted "public"/high-trust documents. Phase 7 (Security Hardening) requires auth
+   on this route, binds ``tenant_id`` to the authenticated principal, restricts who may set
+   ``access_policy``/``trust_score`` (e.g. only editors publish to public), and treats
+   ``author``/``source_uri`` as untrusted display-only metadata. Tracked against Phase 7.
+"""
 
 from __future__ import annotations
 

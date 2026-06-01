@@ -48,6 +48,17 @@ def test_uncited_factual_sentence_detected() -> None:
     assert any("hybrid retriever" in s for s in v.uncited_sentences)
 
 
+def test_citation_after_terminal_punctuation_is_attributed() -> None:
+    # "...release. [C1]" — the tag sits after the period, so the splitter would
+    # otherwise orphan it and falsely flag the sentence as uncited.
+    chunks = _chunks(2)
+    text = "The deployment failed because the connection pool was exhausted. [C1]"
+    v = validate(text, chunks)
+    assert v.is_valid
+    assert v.uncited_sentences == []
+    assert {c.document_id for c in v.citations} == {"doc0"}
+
+
 def test_insufficient_evidence_is_valid_without_citations() -> None:
     v = validate(INSUFFICIENT_EVIDENCE, _chunks(2))
     assert v.is_valid
