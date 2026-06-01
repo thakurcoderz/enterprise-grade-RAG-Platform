@@ -35,6 +35,11 @@ retrieval = [
     "pinecone[asyncio]>=5.4",
     "pinecone-text>=0.9",
     "tiktoken>=0.8",
+]
+# Optional cross-encoder reranker. Pulls torch (large; CUDA wheels on Linux), so it is
+# opt-in: the default reranker is IdentityReranker and CrossEncoderReranker imports
+# sentence-transformers lazily, only when RAG_RETRIEVAL__RERANKER_MODEL is set.
+rerank = [
     "sentence-transformers>=3.3",
 ]
 # Caching (Phase 5)
