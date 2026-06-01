@@ -115,6 +115,9 @@ class HybridRetriever:
             "access_policy": list(m.get("access_policy", [])),  # type: ignore[arg-type]
             "tenant_id": str(m.get("tenant_id", "default")),
         }
+        # Provenance for citations (stored as "" when absent at index time).
+        if m.get("source_uri"):
+            meta_kwargs["source_uri"] = str(m["source_uri"])
         # Preserve timestamps for freshness scoring (stored as ISO strings at index time).
         for ts in ("created_at", "updated_at"):
             if m.get(ts):

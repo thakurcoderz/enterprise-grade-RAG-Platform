@@ -59,6 +59,19 @@ def test_citation_after_terminal_punctuation_is_attributed() -> None:
     assert {c.document_id for c in v.citations} == {"doc0"}
 
 
+def test_citation_leading_next_sentence_attributes_to_prior() -> None:
+    # "Claim one. [C1] Claim two. [C1]" — each [C1] follows a period and leads the next
+    # fragment; the *first* claim must still count as cited (real LLM citation style).
+    chunks = _chunks(2)
+    text = (
+        "The process includes jobs one through six. [C1] "
+        "Job one generates fresh AWS keys via Vault. [C1]"
+    )
+    v = validate(text, chunks)
+    assert v.uncited_sentences == []
+    assert v.is_valid
+
+
 def test_insufficient_evidence_is_valid_without_citations() -> None:
     v = validate(INSUFFICIENT_EVIDENCE, _chunks(2))
     assert v.is_valid

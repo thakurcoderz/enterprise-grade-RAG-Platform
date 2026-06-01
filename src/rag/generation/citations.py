@@ -22,8 +22,9 @@ from rag.generation.prompts import INSUFFICIENT_EVIDENCE, chunk_label
 _TAG = re.compile(r"\[C(\d+)\]")
 # Sentence splitter: break on ., !, ? followed by whitespace.
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
-# A fragment made up only of citation tags (e.g. a trailing "[C1]" after a period).
-_TAGS_ONLY = re.compile(r"^(?:\[C\d+\]\s*)+$")
+# Leading citation tags on a fragment (e.g. "[C1] Next claim..."). Such tags follow the
+# previous sentence's terminal punctuation, so they cite *that* sentence, not this one.
+_LEADING_TAGS = re.compile(r"^((?:\[C\d+\]\s*)+)(.*)$", re.DOTALL)
 
 
 def extract_tags(text: str) -> list[int]:
@@ -75,16 +76,22 @@ def validate(text: str, chunks: Sequence[RetrievedChunk]) -> CitationValidation:
         for i in sorted(seen)
     ]
 
-    # Any factual sentence without a citation tag is an uncited claim. A citation placed
-    # after the terminal punctuation ("...release. [C1]") splits into a tag-only fragment;
-    # re-attach those to the preceding sentence so they still count as cited.
+    # Any factual sentence without a citation tag is an uncited claim. Citations are
+    # commonly written *after* the terminal punctuation ("Claim one. [C1] Claim two. [C1]"),
+    # where the sentence splitter leaves each tag leading the *next* fragment. Such a leading
+    # tag actually cites the preceding sentence, so we move it back before checking — this
+    # also absorbs a pure tag-only trailing fragment ("...release. [C1]").
     sentences: list[str] = []
     for raw in _SENTENCE.split(stripped):
         s = raw.strip()
         if not s:
             continue
-        if _TAGS_ONLY.match(s) and sentences:
-            sentences[-1] = f"{sentences[-1]} {s}"
+        lead = _LEADING_TAGS.match(s)
+        if lead and sentences:
+            tags, rest = lead.group(1).strip(), lead.group(2).strip()
+            sentences[-1] = f"{sentences[-1]} {tags}"
+            if rest:
+                sentences.append(rest)
         else:
             sentences.append(s)
 

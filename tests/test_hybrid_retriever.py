@@ -14,9 +14,18 @@ from rag.retrieval.hybrid import HybridRetriever
 from tests.helpers import HashSparseEncoder
 
 
-def _doc(text: str, *, tenant: str = "default", access: list[str] | None = None) -> Document:
+def _doc(
+    text: str,
+    *,
+    tenant: str = "default",
+    access: list[str] | None = None,
+    source_uri: str | None = None,
+) -> Document:
     meta = DocumentMetadata(
-        source=SourceType.PLAINTEXT, tenant_id=tenant, access_policy=access or []
+        source=SourceType.PLAINTEXT,
+        tenant_id=tenant,
+        access_policy=access or [],
+        source_uri=source_uri,
     )
     return Document(text=text, content_hash=compute_content_hash(text), metadata=meta)
 
@@ -51,6 +60,16 @@ async def test_retrieves_and_reconstructs_chunk() -> None:
     assert top.chunk.document_id
     assert top.chunk.metadata.source is SourceType.PLAINTEXT
     assert "dense" in top.retrievers
+
+
+async def test_source_uri_round_trips_for_citations() -> None:
+    store = InMemoryVectorStore()
+    uri = "/Users/me/docs/aws-key-rotation.md"
+    await _seed(store, [_doc("the AWS key rotation process runs in jenkins", source_uri=uri)])
+    hits = await _retriever(store).retrieve("aws key rotation process")
+    assert hits
+    # Provenance survives index → retrieve so citations can show the (local) file path.
+    assert hits[0].chunk.metadata.source_uri == uri
 
 
 async def test_access_policy_filters_restricted_docs() -> None:

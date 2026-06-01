@@ -96,6 +96,8 @@ class IndexingService:
             "ordinal": chunk.ordinal,
             "text": chunk.text,
             "source": str(m.source),
+            # Provenance for citations (Pinecone rejects null, so default to "").
+            "source_uri": m.source_uri or "",
             "tenant_id": m.tenant_id,
             "trust_score": m.trust_score,
             "access_policy": list(m.access_policy),
