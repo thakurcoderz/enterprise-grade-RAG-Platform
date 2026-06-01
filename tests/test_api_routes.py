@@ -18,15 +18,16 @@ from rag.providers.memory import HashEmbeddingProvider, InMemoryVectorStore
 from rag.providers.reranker import IdentityReranker
 from rag.retrieval.hybrid import HybridRetriever
 from rag.retrieval.pipeline import RagPipeline
+from tests.conftest import auth_headers
 from tests.helpers import ScriptedLLM
 
 
-async def _seed_pipeline() -> RagPipeline:
+async def _seed_pipeline(*, tenant: str = "default") -> RagPipeline:
     store = InMemoryVectorStore()
     svc = IndexingService(
         SemanticChunker(target_tokens=64, min_tokens=4), HashEmbeddingProvider(dim=256), store
     )
-    meta = DocumentMetadata(source=SourceType.PLAINTEXT)
+    meta = DocumentMetadata(source=SourceType.PLAINTEXT, tenant_id=tenant)
     text = "the production deployment failed due to a database connection timeout"
     await svc.index_document(
         Document(text=text, content_hash=compute_content_hash(text), metadata=meta)
@@ -41,7 +42,9 @@ async def test_query_endpoint_returns_cited_answer(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     app.state.rag_pipeline = await _seed_pipeline()
-    resp = await client.post("/query", json={"query": "why did the deployment fail?"})
+    resp = await client.post(
+        "/query", json={"query": "why did the deployment fail?"}, headers=auth_headers()
+    )
     assert resp.status_code == 200
     body = resp.json()
     assert body["is_fallback"] is False
@@ -52,8 +55,61 @@ async def test_query_endpoint_returns_cited_answer(
 
 async def test_query_validation_rejects_empty(app: FastAPI, client: httpx.AsyncClient) -> None:
     app.state.rag_pipeline = await _seed_pipeline()
-    resp = await client.post("/query", json={"query": ""})
+    resp = await client.post("/query", json={"query": ""}, headers=auth_headers())
     assert resp.status_code == 422  # pydantic min_length
+
+
+async def test_query_requires_authentication(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    app.state.rag_pipeline = await _seed_pipeline()
+    resp = await client.post("/query", json={"query": "why did the deployment fail?"})
+    assert resp.status_code == 401
+
+
+async def test_query_rejects_invalid_token(app: FastAPI, client: httpx.AsyncClient) -> None:
+    app.state.rag_pipeline = await _seed_pipeline()
+    resp = await client.post(
+        "/query",
+        json={"query": "why did the deployment fail?"},
+        headers={"Authorization": "Bearer not.a.real.token"},
+    )
+    assert resp.status_code == 401
+
+
+async def test_query_is_scoped_to_principal_tenant(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    # Corpus lives in tenant "acme"; a caller from "globex" must not see it.
+    app.state.rag_pipeline = await _seed_pipeline(tenant="acme")
+
+    same = await client.post(
+        "/query", json={"query": "why did the deployment fail?"},
+        headers=auth_headers(tenant_id="acme"),
+    )
+    assert same.json()["is_fallback"] is False
+
+    other = await client.post(
+        "/query", json={"query": "why did the deployment fail?"},
+        headers=auth_headers(tenant_id="globex"),
+    )
+    body = other.json()
+    assert body["is_fallback"] is True  # no cross-tenant leakage
+    assert body["citations"] == []
+
+
+async def test_ingest_requires_editor_for_access_policy(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    # A non-editor cannot publish documents with an access_policy or custom trust_score.
+    app.state.ingestion_pipeline = IngestionPipeline(None)  # type: ignore[arg-type]
+    payload = {
+        "documents": [
+            {"text": "secret note", "source_uri": "wiki://x", "access_policy": ["sre"]}
+        ]
+    }
+    resp = await client.post("/ingest", json=payload, headers=auth_headers(roles=["viewer"]))
+    assert resp.status_code == 403
 
 
 @pytest.mark.integration
@@ -80,7 +136,8 @@ async def test_ingest_endpoint_persists_and_indexes(
             }
         ]
     }
-    resp = await client.post("/ingest", json=payload)
+    # Setting access_policy requires the editor role.
+    resp = await client.post("/ingest", json=payload, headers=auth_headers(roles=["editor"]))
     assert resp.status_code == 200
     body = resp.json()
     assert body["created"] == 1

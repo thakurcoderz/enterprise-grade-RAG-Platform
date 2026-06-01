@@ -52,6 +52,9 @@ def create_app(settings: Settings | None = None, *, build_context: bool = True) 
         description="Citation-grounded retrieval-augmented generation at enterprise scale.",
         lifespan=lifespan,
     )
+    # Stored so auth/RBAC dependencies read this app's settings (not the global singleton),
+    # keeping tests hermetic.
+    app.state.settings = settings
     app.add_middleware(TraceContextMiddleware)
     app.include_router(health.router)
     app.include_router(ingest.router)

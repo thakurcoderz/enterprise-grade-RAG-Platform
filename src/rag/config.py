@@ -67,6 +67,20 @@ class OtelSettings(BaseModel):
     service_name: str = "rag-platform"
 
 
+class SecuritySettings(BaseModel):
+    """Auth + RBAC (PRD §4.10). Tenant and access scope come from a verified principal."""
+
+    # Secure by default. Set false ONLY for local dev: requests then run as a dev admin.
+    auth_required: bool = True
+    # HMAC secret for signing/verifying bearer tokens; required when auth_required.
+    token_secret: str = Field(default="", repr=False)
+    token_ttl_seconds: int = 3600
+    # Role that may set document access_policy / trust_score at ingest time.
+    editor_role: str = "editor"
+    # Role granting cross-policy read (no document-level access filtering).
+    admin_role: str = "admin"
+
+
 class Settings(BaseSettings):
     """Top-level application settings."""
 
@@ -89,6 +103,7 @@ class Settings(BaseSettings):
     redis: RedisSettings = Field(default_factory=RedisSettings)
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
     otel: OtelSettings = Field(default_factory=OtelSettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
 
 
 @lru_cache
