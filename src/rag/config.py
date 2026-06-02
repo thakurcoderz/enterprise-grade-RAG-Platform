@@ -67,6 +67,21 @@ class OtelSettings(BaseModel):
     service_name: str = "rag-platform"
 
 
+class CorsSettings(BaseModel):
+    """Cross-Origin Resource Sharing — required for a browser front end to call the API.
+
+    ``allow_origins`` is empty by default (no cross-origin access). Set it to the exact
+    origins of your front end, e.g. ``["http://localhost:3000"]`` via
+    ``RAG_CORS__ALLOW_ORIGINS='["http://localhost:3000"]'``. Wildcard origins are
+    intentionally not combined with credentials.
+    """
+
+    allow_origins: list[str] = Field(default_factory=list)
+    allow_credentials: bool = True
+    allow_methods: list[str] = Field(default_factory=lambda: ["*"])
+    allow_headers: list[str] = Field(default_factory=lambda: ["*"])
+
+
 class SecuritySettings(BaseModel):
     """Auth + RBAC (PRD §4.10). Tenant and access scope come from a verified principal."""
 
@@ -79,6 +94,9 @@ class SecuritySettings(BaseModel):
     editor_role: str = "editor"
     # Role granting cross-policy read (no document-level access filtering).
     admin_role: str = "admin"
+    # Dev/demo only: enable POST /auth/dev-token to self-issue tokens (no IdP). MUST stay
+    # false in production — it lets a caller mint any tenant/role principal.
+    allow_dev_token: bool = False
 
 
 class Settings(BaseSettings):
@@ -104,6 +122,7 @@ class Settings(BaseSettings):
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
     otel: OtelSettings = Field(default_factory=OtelSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
+    cors: CorsSettings = Field(default_factory=CorsSettings)
 
 
 @lru_cache

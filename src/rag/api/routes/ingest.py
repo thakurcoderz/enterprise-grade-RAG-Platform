@@ -53,33 +53,69 @@ _CONTENT_TYPE_SUFFIX = {
 }
 
 
+# Reused field docs so all three ingest endpoints describe access control identically.
+_ACCESS_POLICY_DESC = (
+    "Access groups allowed to RETRIEVE this document. Empty = public (any caller in the "
+    "tenant can read it). Non-empty restricts reads to callers whose token roles intersect "
+    "this list — e.g. ['eng'] hides the doc from everyone except eng-role tokens (and "
+    "admins). Setting this requires the editor role."
+)
+_TRUST_SCORE_DESC = (
+    "Source trustworthiness in [0,1]; feeds the retrieval confidence score (higher = more "
+    "trusted). Defaults to 0.5. Setting a non-default value requires the editor role."
+)
+
+
 class InlineDocument(BaseModel):
-    text: str = Field(min_length=1)
-    source_uri: str
-    title: str | None = None
-    author: str | None = None
-    source: SourceType = SourceType.PLAINTEXT
-    trust_score: float = Field(default=_DEFAULT_TRUST, ge=0.0, le=1.0)
-    access_policy: list[str] = Field(default_factory=list)
+    text: str = Field(min_length=1, description="Already-extracted document text to index.")
+    source_uri: str = Field(
+        description="Provenance identifier shown in citations (URL, file path, or any "
+        "stable id).",
+        examples=["s3://docs/runbooks/checkout.md"],
+    )
+    title: str | None = Field(default=None, description="Optional human-readable title.")
+    author: str | None = Field(default=None, description="Optional author/owner.")
+    source: SourceType = Field(
+        default=SourceType.PLAINTEXT, description="Origin type of the document."
+    )
+    trust_score: float = Field(
+        default=_DEFAULT_TRUST, ge=0.0, le=1.0, description=_TRUST_SCORE_DESC
+    )
+    access_policy: list[str] = Field(default_factory=list, description=_ACCESS_POLICY_DESC)
 
 
 class IngestRequest(BaseModel):
-    documents: list[InlineDocument] = Field(min_length=1)
+    documents: list[InlineDocument] = Field(
+        min_length=1, description="One or more already-extracted documents to index."
+    )
 
 
 class UrlIngestRequest(BaseModel):
-    urls: list[str] = Field(min_length=1)
-    trust_score: float = Field(default=_DEFAULT_TRUST, ge=0.0, le=1.0)
-    access_policy: list[str] = Field(default_factory=list)
+    urls: list[str] = Field(
+        min_length=1,
+        description="Public http(s) URLs to fetch and extract. Private/loopback/"
+        "link-local hosts are rejected (SSRF guard).",
+        examples=[["https://example.com/whitepaper.pdf"]],
+    )
+    trust_score: float = Field(
+        default=_DEFAULT_TRUST, ge=0.0, le=1.0, description=_TRUST_SCORE_DESC
+    )
+    access_policy: list[str] = Field(default_factory=list, description=_ACCESS_POLICY_DESC)
 
 
 class IngestResponse(BaseModel):
-    created: int
-    new_versions: int
-    unchanged: int
-    batch_duplicates: int
-    chunks_written: int
-    errors: list[str]
+    created: int = Field(description="New documents indexed for the first time.")
+    new_versions: int = Field(
+        description="Documents re-indexed as a new version (content changed)."
+    )
+    unchanged: int = Field(
+        description="Documents skipped because content was identical (dedupe)."
+    )
+    batch_duplicates: int = Field(description="Duplicates within this request, indexed once.")
+    chunks_written: int = Field(
+        description="Total chunks embedded and upserted to the vector store."
+    )
+    errors: list[str] = Field(description="Per-document extraction/processing errors, if any.")
 
 
 def _enforce_editor(
@@ -175,9 +211,13 @@ async def ingest(
 @router.post("/ingest/file", response_model=IngestResponse)
 async def ingest_file(
     request: Request,
-    files: list[UploadFile] = File(..., description="One or more documents to extract+index."),
-    trust_score: float = Form(_DEFAULT_TRUST),
-    access_policy: list[str] | None = Form(None),
+    files: list[UploadFile] = File(
+        ..., description="One or more raw documents (PDF/DOCX/PPTX/XLSX/HTML/MD/TXT/...)."
+    ),
+    trust_score: float = Form(_DEFAULT_TRUST, description=_TRUST_SCORE_DESC),
+    access_policy: list[str] | None = Form(
+        None, description=_ACCESS_POLICY_DESC + " Repeat the field for multiple groups."
+    ),
     pipeline: IngestionPipeline = Depends(get_ingestion_pipeline),
     principal: Principal = Depends(get_current_principal),
 ) -> IngestResponse:

@@ -17,10 +17,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from rag import __version__
 from rag.api.middleware import TraceContextMiddleware
-from rag.api.routes import health, ingest, query
+from rag.api.routes import admin, auth, health, ingest, query
 from rag.config import Settings, get_settings
 from rag.observability.logging import configure_logging, get_logger
 
@@ -56,9 +57,19 @@ def create_app(settings: Settings | None = None, *, build_context: bool = True) 
     # keeping tests hermetic.
     app.state.settings = settings
     app.add_middleware(TraceContextMiddleware)
+    if settings.cors.allow_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors.allow_origins,
+            allow_credentials=settings.cors.allow_credentials,
+            allow_methods=settings.cors.allow_methods,
+            allow_headers=settings.cors.allow_headers,
+        )
     app.include_router(health.router)
+    app.include_router(auth.router)
     app.include_router(ingest.router)
     app.include_router(query.router)
+    app.include_router(admin.router)
     return app
 
 

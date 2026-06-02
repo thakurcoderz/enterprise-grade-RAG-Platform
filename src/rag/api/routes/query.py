@@ -20,17 +20,36 @@ router = APIRouter(tags=["query"])
 
 
 class QueryRequest(BaseModel):
-    query: str = Field(min_length=1)
+    query: str = Field(
+        min_length=1,
+        description="Natural-language question. Answered ONLY from documents in your "
+        "tenant that your token's roles are permitted to read; tenant/roles come from the "
+        "bearer token, not this body.",
+        examples=["How do I rotate AWS access keys?"],
+    )
 
 
 class QueryResponse(BaseModel):
-    query: str
-    answer: str
-    citations: list[Citation]
-    is_fallback: bool
-    confidence: ConfidenceScore | None = None
-    suggestions: list[str] = []
-    trace_id: str | None = None
+    query: str = Field(description="Echo of the submitted query.")
+    answer: str = Field(
+        description="Grounded answer, or the insufficient-evidence message when is_fallback."
+    )
+    citations: list[Citation] = Field(
+        description="Sources supporting the answer; empty on a fallback."
+    )
+    is_fallback: bool = Field(
+        description="True when the system declined to answer (no/weak evidence) rather than "
+        "risk a hallucination. NOTE: an empty result can mean either nothing is indexed OR "
+        "matching documents exist but your roles can't read them (see /admin "
+        "retrieval-diagnostics)."
+    )
+    confidence: ConfidenceScore | None = Field(
+        default=None, description="Confidence breakdown; null when nothing was retrieved."
+    )
+    suggestions: list[str] = Field(
+        default=[], description="Actionable next steps when the query falls back."
+    )
+    trace_id: str | None = Field(default=None, description="Request trace id for log correlation.")
 
 
 @router.post("/query", response_model=QueryResponse)
