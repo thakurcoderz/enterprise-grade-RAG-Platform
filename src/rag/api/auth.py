@@ -20,10 +20,19 @@ import json
 import time
 from typing import Any
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from rag.config import SecuritySettings, get_settings
+
+# Declared so OpenAPI advertises bearer auth — this is what makes Swagger's "Authorize"
+# button appear. ``auto_error=False`` lets us keep our own 401 messages and the
+# ``auth_required=False`` dev bypass below.
+_bearer_scheme = HTTPBearer(
+    auto_error=False,
+    description="HMAC-signed bearer token from the token issuer (see sign_token).",
+)
 
 
 class Principal(BaseModel):
@@ -106,8 +115,11 @@ def _security_settings(request: Request) -> SecuritySettings:
     return settings.security if settings is not None else get_settings().security
 
 
-def get_current_principal(request: Request) -> Principal:
-    """FastAPI dependency: resolve the verified principal from the Authorization header.
+def get_current_principal(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+) -> Principal:
+    """FastAPI dependency: resolve the verified principal from the bearer token.
 
     When ``auth_required`` is disabled (local dev only) requests run as a dev admin so the
     app is usable without minting tokens; production keeps it enabled.
@@ -120,11 +132,9 @@ def get_current_principal(request: Request) -> Principal:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="auth is required but no token secret is configured",
         )
-    header = request.headers.get("Authorization", "")
-    scheme, _, token = header.partition(" ")
-    if scheme != "Bearer" or not token:
+    if credentials is None or not credentials.credentials:
         raise _unauthorized("missing or malformed Authorization header")
-    return verify_token(token, security.token_secret)
+    return verify_token(credentials.credentials, security.token_secret)
 
 
 def is_editor(principal: Principal, security: SecuritySettings) -> bool:
