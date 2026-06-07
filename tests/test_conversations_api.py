@@ -3,10 +3,11 @@ from fastapi.testclient import TestClient
 
 from rag.api.app import create_app
 from rag.api.auth import Principal, get_current_principal
-from rag.api.deps import get_condenser, get_rag_pipeline
+from rag.api.deps import get_condenser, get_rag_pipeline, get_session
+from rag.api.routes import conversations as conv_routes
 from rag.config import get_settings
 from rag.domain.models import Answer, Citation, ConfidenceScore
-from tests._fake_conv_repo import install_fake_conversation_repo
+from tests._fake_conv_repo import FakeConversationRepository, install_fake_conversation_repo
 
 
 class _FakeCondenser:
@@ -60,3 +61,43 @@ def test_turn_appends_and_returns_assistant(client):
 
 def test_get_other_conversation_is_404(client):
     assert client.get("/conversations/does-not-exist").status_code == 404
+
+
+def _client_for(subject: str, tenant_id: str = "t1") -> TestClient:
+    """Build a TestClient for the given principal WITHOUT resetting the shared fake store."""
+    app = create_app(get_settings(), build_context=False)
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        subject=subject, tenant_id=tenant_id, roles=["eng"], is_admin=False
+    )
+    app.dependency_overrides[get_condenser] = lambda: _FakeCondenser()
+    app.dependency_overrides[get_rag_pipeline] = lambda: _FakePipeline()
+    # Reuse FakeConversationRepository WITHOUT resetting its class-level store,
+    # so alice's data (written via `client`) is visible to this new client.
+    app.dependency_overrides[conv_routes.get_conversation_repo] = (
+        lambda: FakeConversationRepository()
+    )
+    app.dependency_overrides[get_session] = lambda: None
+    return TestClient(app)
+
+
+def test_other_user_cannot_access_existing_conversation(client):
+    """Cross-user 404 isolation: an existing conversation owned by alice must
+    return 404 on all mutating and read endpoints when accessed by bob."""
+    # alice creates a conversation — the fake store now holds this conversation
+    resp = client.post("/conversations", json={"first_message": "secret"})
+    assert resp.status_code == 200, resp.text
+    cid = resp.json()["conversation_id"]
+
+    # bob shares the same in-memory store but has a different subject
+    bob = _client_for("bob")
+
+    # all four endpoints must return 404 for bob (not 200 or 403/401)
+    assert bob.get(f"/conversations/{cid}").status_code == 404
+    assert bob.post(f"/conversations/{cid}/messages", json={"text": "x"}).status_code == 404
+    assert bob.patch(f"/conversations/{cid}", json={"title": "hijack"}).status_code == 404
+    assert bob.delete(f"/conversations/{cid}").status_code == 404
+
+    # alice can still read her conversation intact — no leak, no mutation
+    got = client.get(f"/conversations/{cid}").json()
+    assert got["conversation_id"] == cid
+    assert len(got["messages"]) == 2  # user + assistant from the initial POST
