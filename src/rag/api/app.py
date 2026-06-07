@@ -42,6 +42,8 @@ def create_app(settings: Settings | None = None, *, build_context: bool = True) 
             app_.state.context = context
             app_.state.rag_pipeline = context.rag_pipeline
             app_.state.ingestion_pipeline = context.ingestion_pipeline
+            app_.state.session_factory = context.session_factory
+            app_.state.condenser = context.condenser
         yield
         if context is not None:
             await context.aclose()
