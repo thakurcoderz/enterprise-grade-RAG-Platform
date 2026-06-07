@@ -21,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from rag import __version__
 from rag.api.middleware import TraceContextMiddleware
-from rag.api.routes import admin, auth, health, ingest, query
+from rag.api.routes import admin, auth, conversations, health, ingest, query
 from rag.config import Settings, get_settings
 from rag.observability.logging import configure_logging, get_logger
 
@@ -71,6 +71,7 @@ def create_app(settings: Settings | None = None, *, build_context: bool = True) 
     app.include_router(auth.router)
     app.include_router(ingest.router)
     app.include_router(query.router)
+    app.include_router(conversations.router)
     app.include_router(admin.router)
     return app
 
