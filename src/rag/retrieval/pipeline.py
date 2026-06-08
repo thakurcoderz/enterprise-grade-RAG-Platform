@@ -137,7 +137,21 @@ class RagPipeline:
             return low_confidence_answer(query, confidence, trace_id=trace_id)
 
         generation = await self._generator.generate(query, reranked)
-        is_fallback = generation.is_insufficient or not generation.is_grounded
+        if generation.is_insufficient or not generation.validation.is_valid:
+            # The model declined (insufficient sentinel) or its answer still failed citation
+            # validation after the corrective retry. Decline cleanly via the fallback policy
+            # rather than surface a partially-grounded answer — this keeps the invariant that
+            # a fallback never carries citations (a half-cited answer would otherwise leak them).
+            _logger.info(
+                "ungrounded_fallback",
+                tenant_id=tenant_id,
+                insufficient=generation.is_insufficient,
+                invalid_tags=generation.validation.invalid_tags,
+                uncited=len(generation.validation.uncited_sentences),
+                confidence=round(confidence.value, 3),
+            )
+            return low_confidence_answer(query, confidence, trace_id=trace_id)
+
         _logger.info(
             "answered",
             tenant_id=tenant_id,
@@ -145,14 +159,13 @@ class RagPipeline:
             reranked=len(reranked),
             confidence=round(confidence.value, 3),
             citations=len(generation.validation.citations),
-            fallback=is_fallback,
         )
         return Answer(
             query=query,
             text=generation.text,
             citations=generation.validation.citations,
             confidence=confidence,
-            is_fallback=is_fallback,
+            is_fallback=False,
             trace_id=trace_id,
         )
 
