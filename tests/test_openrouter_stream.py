@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 
 from rag.config import OpenRouterSettings
@@ -27,14 +29,10 @@ async def test_openrouter_complete_stream_parses_sse_deltas() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/chat/completions")
-        import json
         assert json.loads(request.content)["stream"] is True
         return httpx.Response(200, content=body)
 
     transport = httpx.MockTransport(handler)
-    # Construct OpenRouterSettings with whatever fields it actually requires — open
-    # src/rag/config.py and pass the required ones (api_key, generation_model,
-    # embedding_model, embedding_dim, and any others without defaults).
     settings = OpenRouterSettings(
         api_key="k", generation_model="m", embedding_model="e", embedding_dim=8
     )
@@ -42,3 +40,4 @@ async def test_openrouter_complete_stream_parses_sse_deltas() -> None:
     provider = OpenRouterClient(settings, client=client)
     out = [c async for c in provider.complete_stream(system="s", user="u")]
     assert "".join(out) == "Hello"
+    await client.aclose()

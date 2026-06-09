@@ -84,6 +84,9 @@ class LLMProvider(ABC):
     ) -> str:
         """Return the assistant message text for the given system+user prompt."""
 
+    # Declared as a plain def (not async def): implementations are async generators
+    # (async def ... yield), which satisfy the AsyncIterator[str] return type while
+    # keeping the method abstract.
     @abstractmethod
     def complete_stream(
         self,
