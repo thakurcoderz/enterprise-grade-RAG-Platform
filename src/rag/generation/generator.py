@@ -8,7 +8,7 @@ which point the pipeline's fallback policy (Phase 4) takes over.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
 from rag.domain.models import RetrievedChunk
@@ -34,6 +34,30 @@ class GenerationOutput:
     def is_grounded(self) -> bool:
         """True when the answer is the fallback sentinel or passes citation validation."""
         return self.is_insufficient or self.validation.is_valid
+
+
+@dataclass(slots=True)
+class TokenDelta:
+    """A streamed fragment of the generation."""
+
+    delta: str
+
+
+@dataclass(slots=True)
+class GenerationDone:
+    """Terminal event of a streamed generation: full text + its citation validation."""
+
+    text: str
+    validation: CitationValidation
+    is_insufficient: bool
+
+    @property
+    def needs_caveat(self) -> bool:
+        """Grounded answer that failed citation validation — keep it, but flag it."""
+        return not self.is_insufficient and not self.validation.is_valid
+
+
+GenerationEvent = TokenDelta | GenerationDone
 
 
 class ConstrainedGenerator:
@@ -64,6 +88,29 @@ class ConstrainedGenerator:
             )
         ).strip()
         return self._evaluate(retry_text, chunks)
+
+    async def generate_stream(
+        self, query: str, chunks: Sequence[RetrievedChunk]
+    ) -> AsyncIterator[GenerationEvent]:
+        """Stream the live generation, then emit a terminal validation result.
+
+        Unlike :meth:`generate`, there is no corrective retry — a streamed answer can't be
+        invisibly regenerated. Weak citations are surfaced via ``GenerationDone.needs_caveat``
+        and the pipeline appends a caveat instead of discarding the answer.
+        """
+        user = build_user_prompt(query, chunks)
+        parts: list[str] = []
+        async for delta in self._llm.complete_stream(
+            system=SYSTEM_PROMPT, user=user, max_tokens=self._max_tokens
+        ):
+            parts.append(delta)
+            yield TokenDelta(delta=delta)
+        text = "".join(parts).strip()
+        yield GenerationDone(
+            text=text,
+            validation=validate(text, chunks),
+            is_insufficient=text == INSUFFICIENT_EVIDENCE,
+        )
 
     @staticmethod
     def _evaluate(text: str, chunks: Sequence[RetrievedChunk]) -> GenerationOutput:
