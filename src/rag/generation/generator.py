@@ -100,16 +100,36 @@ class ConstrainedGenerator:
         """
         user = build_user_prompt(query, chunks)
         parts: list[str] = []
+        held: list[str] = []  # tokens withheld while output is still a prefix of the sentinel
+        flushing = False
         async for delta in self._llm.complete_stream(
             system=SYSTEM_PROMPT, user=user, max_tokens=self._max_tokens
         ):
             parts.append(delta)
-            yield TokenDelta(delta=delta)
+            if flushing:
+                yield TokenDelta(delta=delta)
+                continue
+            held.append(delta)
+            # While the running text could still become the exact sentinel, withhold it so a
+            # hard decline never leaks tokens. As soon as it diverges, it's a real answer —
+            # flush everything held so far and stream normally.
+            if INSUFFICIENT_EVIDENCE.startswith("".join(parts).strip()):
+                continue
+            flushing = True
+            for token in held:
+                yield TokenDelta(delta=token)
+            held = []
         text = "".join(parts).strip()
+        is_insufficient = text == INSUFFICIENT_EVIDENCE
+        # Edge: output never diverged but also isn't the sentinel (e.g. empty/whitespace) —
+        # flush whatever was held so no real content is silently dropped.
+        if not flushing and not is_insufficient:
+            for token in held:
+                yield TokenDelta(delta=token)
         yield GenerationDone(
             text=text,
             validation=validate(text, chunks),
-            is_insufficient=text == INSUFFICIENT_EVIDENCE,
+            is_insufficient=is_insufficient,
         )
 
     @staticmethod

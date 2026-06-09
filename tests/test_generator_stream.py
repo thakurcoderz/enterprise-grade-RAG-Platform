@@ -7,6 +7,7 @@ from rag.config import RetrievalSettings
 from rag.domain.models import Document, DocumentMetadata, SourceType
 from rag.embedding.service import IndexingService
 from rag.generation.generator import ConstrainedGenerator, GenerationDone, TokenDelta
+from rag.generation.prompts import INSUFFICIENT_EVIDENCE
 from rag.ingestion.normalize import compute_content_hash
 from rag.providers.memory import HashEmbeddingProvider, InMemoryVectorStore
 from rag.providers.reranker import IdentityReranker
@@ -55,3 +56,26 @@ async def test_generate_stream_flags_caveat_on_uncited_claim() -> None:
     done = [e for e in events if isinstance(e, GenerationDone)][0]
     assert done.needs_caveat is True
     assert done.validation.citations  # the valid [C1] is still surfaced
+
+
+async def test_generate_stream_withholds_sentinel_tokens() -> None:
+    """Sentinel output must produce zero TokenDeltas and is_insufficient=True on GenerationDone."""
+    chunks = await _chunks()
+    llm = ScriptedLLM([INSUFFICIENT_EVIDENCE])
+    gen = ConstrainedGenerator(llm)
+    events = [e async for e in gen.generate_stream("why did the deployment fail?", chunks)]
+
+    tokens = [e for e in events if isinstance(e, TokenDelta)]
+    done_events = [e for e in events if isinstance(e, GenerationDone)]
+
+    # No token events must be emitted for a hard decline.
+    assert tokens == [], f"Expected no TokenDelta events, got {tokens}"
+    assert len(done_events) == 1
+    assert done_events[0].is_insufficient is True
+
+    # Sanity: a real answer still streams tokens (diverges from sentinel immediately).
+    llm2 = ScriptedLLM(["The deployment failed due to a database timeout [C1]."])
+    gen2 = ConstrainedGenerator(llm2)
+    events2 = [e async for e in gen2.generate_stream("why did the deployment fail?", chunks)]
+    tokens2 = [e for e in events2 if isinstance(e, TokenDelta)]
+    assert tokens2, "A real answer must still emit TokenDelta events"

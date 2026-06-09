@@ -237,6 +237,8 @@ class RagPipeline:
         _logger.info(
             "answered_stream",
             tenant_id=tenant_id,
+            retrieved=len(retrieved),
+            reranked=len(reranked),
             confidence=round(confidence.value, 3),
             citations=len(done.validation.citations),
             caveat=done.needs_caveat,
