@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 
 from rag.providers.base import LLMProvider, SparseVector
 from rag.providers.sparse import SparseEncoder
@@ -31,6 +31,22 @@ class ScriptedLLM(LLMProvider):
         if not self._responses:
             return ""
         return self._responses.pop(0)
+
+    async def complete_stream(
+        self,
+        *,
+        system: str,
+        user: str,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[str]:
+        self.calls.append((system, user))
+        text = self._responses.pop(0) if self._responses else ""
+        words = text.split(" ")
+        for i, word in enumerate(words):
+            # Re-attach the space we split on (except after the last word) so the stream
+            # reconstructs the original text exactly.
+            yield word if i == len(words) - 1 else f"{word} "
 
 
 class HashSparseEncoder(SparseEncoder):

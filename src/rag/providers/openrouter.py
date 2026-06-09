@@ -8,7 +8,8 @@ share one configured instance.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import AsyncIterator, Sequence
 from types import TracebackType
 from typing import Any, cast
 
@@ -116,6 +117,43 @@ class OpenRouterClient(EmbeddingProvider, LLMProvider):
             payload["max_tokens"] = max_tokens
         data = await self._post("/chat/completions", payload)
         return str(data["choices"][0]["message"]["content"])
+
+    async def complete_stream(
+        self,
+        *,
+        system: str,
+        user: str,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[str]:
+        payload: dict[str, object] = {
+            "model": self._settings.generation_model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": temperature,
+            "stream": True,
+        }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        # No mid-stream retry: a partial stream can't be safely resumed. We connect once
+        # and surface failures to the caller, which decides how to recover.
+        async with self._client.stream("POST", "/chat/completions", json=payload) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[len("data:") :].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                delta = obj["choices"][0]["delta"].get("content")
+                if delta:
+                    yield delta
 
     # -- transport ---------------------------------------------------------
 
