@@ -10,6 +10,14 @@ from __future__ import annotations
 from rag.domain.models import Answer, ConfidenceScore
 from rag.generation.prompts import INSUFFICIENT_EVIDENCE
 
+# Appended to a grounded answer whose citations didn't fully validate. The answer is kept
+# (the sources are shown alongside) but flagged so the reader verifies it — the soft-grounding
+# counterpart to the hard "insufficient evidence" decline.
+GROUNDING_CAVEAT = (
+    "⚠️ Parts of this answer may not be fully supported by your sources — "
+    "please verify against the citations below."
+)
+
 _NO_RESULTS_SUGGESTIONS = [
     "Try rephrasing the question using different keywords.",
     "Add specific names, identifiers, or dates to narrow the search.",
