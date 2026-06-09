@@ -7,19 +7,26 @@ against history, then runs the standard grounded pipeline.
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag.api.auth import Principal, get_current_principal
 from rag.api.deps import get_condenser, get_rag_pipeline, get_session
-from rag.chat.service import TurnResult, run_turn, title_for
+from rag.chat.service import TurnResult, run_turn, run_turn_stream, title_for
 from rag.db.conversation_repo import ConversationRepository
 from rag.generation.condense import QuestionCondenser
+from rag.observability.logging import get_logger
 from rag.retrieval.pipeline import RagPipeline
+from rag.retrieval.stream import StatusEvent, StreamEvent, TokenEvent
+
+_logger = get_logger("api.conversations")
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -91,13 +98,31 @@ async def _owned_or_404(
     return conv
 
 
+def _frame(event: str, data: dict[str, object]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _sse(event: StreamEvent) -> str:
+    if isinstance(event, StatusEvent):
+        return _frame("status", {"phase": event.phase})
+    if isinstance(event, TokenEvent):
+        return _frame("token", {"delta": event.delta})
+    a = event.answer  # FinalEvent
+    return _frame(
+        "final",
+        {
+            "text": a.text,
+            "citations": [c.model_dump() for c in a.citations],
+            "confidence": a.confidence.model_dump() if a.confidence else None,
+            "is_fallback": a.is_fallback,
+        },
+    )
+
+
 @router.post("", response_model=ConversationDetail)
 async def create_conversation(
     body: CreateConversationRequest,
-    request: Request,
     repo: ConversationRepository = Depends(get_conversation_repo),
-    condenser: QuestionCondenser = Depends(get_condenser),
-    pipeline: RagPipeline = Depends(get_rag_pipeline),
     principal: Principal = Depends(get_current_principal),
     session: AsyncSession | None = Depends(get_session),
 ) -> ConversationDetail:
@@ -106,13 +131,8 @@ async def create_conversation(
         tenant_id=principal.tenant_id, user_subject=principal.subject, title=title
     )
     if body.first_message:
-        await run_turn(
-            repo, condenser, pipeline,
-            conversation_id=conv.conversation_id,
-            tenant_id=principal.tenant_id,
-            access_roles=principal.access_roles,
-            text=body.first_message,
-            trace_id=getattr(request.state, "trace_id", None),
+        await repo.add_message(
+            conv.conversation_id, role="user", content=body.first_message
         )
     if session is not None:
         await session.commit()
@@ -177,6 +197,45 @@ async def post_message(
     return MessageOut(
         role=result.role, content=result.content, citations=result.citations,
         confidence=result.confidence, is_fallback=result.is_fallback,
+    )
+
+
+@router.post("/{conversation_id}/messages/stream")
+async def stream_message(
+    conversation_id: str,
+    body: MessageRequest,
+    request: Request,
+    repo: ConversationRepository = Depends(get_conversation_repo),
+    condenser: QuestionCondenser = Depends(get_condenser),
+    pipeline: RagPipeline = Depends(get_rag_pipeline),
+    principal: Principal = Depends(get_current_principal),
+    session: AsyncSession | None = Depends(get_session),
+) -> StreamingResponse:
+    # Ownership is enforced before streaming starts, so a non-owner gets a clean 404.
+    await _owned_or_404(repo, conversation_id, principal)
+    trace_id = getattr(request.state, "trace_id", None)
+
+    async def body_stream() -> AsyncIterator[str]:
+        try:
+            async for ev in run_turn_stream(
+                repo, condenser, pipeline,
+                conversation_id=conversation_id,
+                tenant_id=principal.tenant_id,
+                access_roles=principal.access_roles,
+                text=body.text,
+                trace_id=trace_id,
+            ):
+                yield _sse(ev)
+            if session is not None:
+                await session.commit()
+        except Exception:  # noqa: BLE001 - stream the failure to the client, don't 500 mid-body
+            _logger.exception("stream_turn_failed", conversation_id=conversation_id)
+            yield _frame("error", {"message": "The response could not be completed."})
+
+    return StreamingResponse(
+        body_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
