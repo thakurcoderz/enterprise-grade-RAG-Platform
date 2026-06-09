@@ -72,3 +72,26 @@ async def test_insufficient_generation_marked_fallback() -> None:
     answer = await pipeline.answer("what is the capital of France?")
     assert answer.is_fallback
     assert answer.text == INSUFFICIENT_EVIDENCE
+
+
+async def test_ungrounded_answer_declines_without_leaking_citations() -> None:
+    # A partially-grounded answer: one valid citation plus an uncited factual sentence that
+    # survives the corrective retry. The pipeline must decline cleanly rather than surface
+    # the half-grounded text flagged as a fallback while still carrying citations.
+    store = InMemoryVectorStore()
+    svc = IndexingService(SemanticChunker(min_tokens=4), HashEmbeddingProvider(dim=256), store)
+    await svc.index_document(_doc("the production deployment failed because of a database timeout"))
+
+    ungrounded = (
+        "The deployment failed due to a database timeout [C1]. "
+        "There were also seventeen unrelated cascading network errors that morning."
+    )
+    # Same violation on the initial answer and the one corrective retry.
+    llm = ScriptedLLM([ungrounded, ungrounded])
+    pipeline = await _pipeline(store, llm)
+
+    answer = await pipeline.answer("why did the deployment fail?")
+    # Invariant: a fallback never carries citations and always shows the canonical message.
+    assert answer.is_fallback
+    assert answer.citations == []
+    assert answer.text == INSUFFICIENT_EVIDENCE

@@ -1,0 +1,58 @@
+image:
+  repository: rag-platform
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+# Non-secret configuration, surfaced as RAG_* env via a ConfigMap.
+config:
+  env: production
+  logLevel: INFO
+  redisUrl: redis://redis:6379/0
+  pineconeIndex: rag-platform
+  embeddingModel: openai/text-embedding-3-large
+  embeddingDim: "3072"
+  generationModel: anthropic/claude-sonnet-4.5
+
+# Secret values rendered into a Kubernetes Secret (etcd-encrypted, tighter RBAC). The
+# Postgres DSN embeds credentials, so it lives here, not in the ConfigMap. In real clusters
+# inject all of these from an external secret manager (External Secrets / Vault).
+secrets:
+  postgresDsn: postgresql+asyncpg://rag:rag@postgres:5432/rag
+  openrouterApiKey: ""
+  pineconeApiKey: ""
+  securityTokenSecret: ""
+
+api:
+  replicaCount: 3
+  port: 8000
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 20
+    targetCPUUtilizationPercentage: 70
+
+worker:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 75
+
+service:
+  type: ClusterIP
+  port: 80

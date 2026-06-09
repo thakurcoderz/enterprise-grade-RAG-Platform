@@ -67,6 +67,38 @@ class OtelSettings(BaseModel):
     service_name: str = "rag-platform"
 
 
+class CorsSettings(BaseModel):
+    """Cross-Origin Resource Sharing — required for a browser front end to call the API.
+
+    ``allow_origins`` is empty by default (no cross-origin access). Set it to the exact
+    origins of your front end, e.g. ``["http://localhost:3000"]`` via
+    ``RAG_CORS__ALLOW_ORIGINS='["http://localhost:3000"]'``. Wildcard origins are
+    intentionally not combined with credentials.
+    """
+
+    allow_origins: list[str] = Field(default_factory=list)
+    allow_credentials: bool = True
+    allow_methods: list[str] = Field(default_factory=lambda: ["*"])
+    allow_headers: list[str] = Field(default_factory=lambda: ["*"])
+
+
+class SecuritySettings(BaseModel):
+    """Auth + RBAC (PRD §4.10). Tenant and access scope come from a verified principal."""
+
+    # Secure by default. Set false ONLY for local dev: requests then run as a dev admin.
+    auth_required: bool = True
+    # HMAC secret for signing/verifying bearer tokens; required when auth_required.
+    token_secret: str = Field(default="", repr=False)
+    token_ttl_seconds: int = 3600
+    # Role that may set document access_policy / trust_score at ingest time.
+    editor_role: str = "editor"
+    # Role granting cross-policy read (no document-level access filtering).
+    admin_role: str = "admin"
+    # Dev/demo only: enable POST /auth/dev-token to self-issue tokens (no IdP). MUST stay
+    # false in production — it lets a caller mint any tenant/role principal.
+    allow_dev_token: bool = False
+
+
 class Settings(BaseSettings):
     """Top-level application settings."""
 
@@ -89,6 +121,8 @@ class Settings(BaseSettings):
     redis: RedisSettings = Field(default_factory=RedisSettings)
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
     otel: OtelSettings = Field(default_factory=OtelSettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
+    cors: CorsSettings = Field(default_factory=CorsSettings)
 
 
 @lru_cache

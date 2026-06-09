@@ -11,18 +11,36 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from rag.api.app import create_app
-from rag.config import Settings
+from rag.api.auth import Principal, sign_token
+from rag.config import SecuritySettings, Settings
+
+TEST_TOKEN_SECRET = "test-secret-please-ignore"
 
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(env="development", log_level="WARNING")
+    return Settings(
+        env="development",
+        log_level="WARNING",
+        security=SecuritySettings(auth_required=True, token_secret=TEST_TOKEN_SECRET),
+    )
 
 
 @pytest.fixture
 def app(settings: Settings) -> FastAPI:
     # build_context=False keeps the lifespan from opening real OpenRouter/Pinecone/PG.
     return create_app(settings, build_context=False)
+
+
+def auth_headers(
+    *, tenant_id: str = "default", roles: list[str] | None = None, is_admin: bool = False
+) -> dict[str, str]:
+    """Mint a signed bearer token for tests with the shared test secret."""
+    principal = Principal(
+        subject="test-user", tenant_id=tenant_id, roles=roles or [], is_admin=is_admin
+    )
+    token = sign_token(principal, TEST_TOKEN_SECRET, ttl_seconds=3600)
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture

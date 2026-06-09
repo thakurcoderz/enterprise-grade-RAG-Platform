@@ -16,6 +16,7 @@ from rag.chunking.semantic import SemanticChunker
 from rag.config import Settings, get_settings
 from rag.db.base import create_engine, create_session_factory
 from rag.embedding.service import IndexingService
+from rag.generation.condense import QuestionCondenser
 from rag.generation.generator import ConstrainedGenerator
 from rag.ingestion.pipeline import IngestionPipeline
 from rag.observability.logging import get_logger
@@ -56,12 +57,15 @@ class AppContext:
     ingestion_pipeline: IngestionPipeline
     rag_pipeline: RagPipeline
     cache: Cache | None
+    condenser: QuestionCondenser
+    session_factory: object  # async_sessionmaker[AsyncSession]
     _engine: object  # AsyncEngine; typed loosely to avoid import here
 
     @classmethod
     async def create(cls, settings: Settings | None = None) -> AppContext:
         settings = settings or get_settings()
         embedder = OpenRouterClient(settings.openrouter)
+        condenser = QuestionCondenser(embedder)
         cache = build_cache(settings)
         # Memoize embeddings behind the cache; generation still uses the raw client.
         embed_provider = (
@@ -113,6 +117,8 @@ class AppContext:
             ingestion_pipeline=ingestion,
             rag_pipeline=rag_pipeline,
             cache=cache,
+            condenser=condenser,
+            session_factory=session_factory,
             _engine=engine,
         )
 

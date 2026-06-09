@@ -17,10 +17,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from rag import __version__
 from rag.api.middleware import TraceContextMiddleware
-from rag.api.routes import health, ingest, query
+from rag.api.routes import admin, auth, conversations, health, ingest, query
 from rag.config import Settings, get_settings
 from rag.observability.logging import configure_logging, get_logger
 
@@ -41,6 +42,8 @@ def create_app(settings: Settings | None = None, *, build_context: bool = True) 
             app_.state.context = context
             app_.state.rag_pipeline = context.rag_pipeline
             app_.state.ingestion_pipeline = context.ingestion_pipeline
+            app_.state.session_factory = context.session_factory
+            app_.state.condenser = context.condenser
         yield
         if context is not None:
             await context.aclose()
@@ -52,10 +55,24 @@ def create_app(settings: Settings | None = None, *, build_context: bool = True) 
         description="Citation-grounded retrieval-augmented generation at enterprise scale.",
         lifespan=lifespan,
     )
+    # Stored so auth/RBAC dependencies read this app's settings (not the global singleton),
+    # keeping tests hermetic.
+    app.state.settings = settings
     app.add_middleware(TraceContextMiddleware)
+    if settings.cors.allow_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors.allow_origins,
+            allow_credentials=settings.cors.allow_credentials,
+            allow_methods=settings.cors.allow_methods,
+            allow_headers=settings.cors.allow_headers,
+        )
     app.include_router(health.router)
+    app.include_router(auth.router)
     app.include_router(ingest.router)
     app.include_router(query.router)
+    app.include_router(conversations.router)
+    app.include_router(admin.router)
     return app
 
 

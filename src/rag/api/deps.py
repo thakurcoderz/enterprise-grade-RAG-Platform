@@ -7,8 +7,12 @@ tests via ``app.dependency_overrides`` (so handlers can run against fakes, no ne
 
 from __future__ import annotations
 
-from fastapi import HTTPException, Request
+from collections.abc import AsyncIterator
 
+from fastapi import HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from rag.generation.condense import QuestionCondenser
 from rag.ingestion.pipeline import IngestionPipeline
 from rag.retrieval.pipeline import RagPipeline
 
@@ -25,3 +29,18 @@ def get_ingestion_pipeline(request: Request) -> IngestionPipeline:
     if not isinstance(pipeline, IngestionPipeline):  # pragma: no cover
         raise HTTPException(status_code=503, detail="Ingestion pipeline unavailable")
     return pipeline
+
+
+async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
+    factory = getattr(request.app.state, "session_factory", None)
+    if factory is None:  # pragma: no cover - startup failure
+        raise HTTPException(status_code=503, detail="database unavailable")
+    async with factory() as session:
+        yield session
+
+
+def get_condenser(request: Request) -> QuestionCondenser:
+    condenser = getattr(request.app.state, "condenser", None)
+    if not isinstance(condenser, QuestionCondenser):  # pragma: no cover
+        raise HTTPException(status_code=503, detail="condenser unavailable")
+    return condenser

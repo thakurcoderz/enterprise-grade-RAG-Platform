@@ -15,6 +15,7 @@ tenant bumps the corpus version and transparently invalidates prior answers.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from rag.caching import corpus_version, response_cache_key
 from rag.confidence.scorer import ConfidenceScorer
@@ -28,6 +29,26 @@ from rag.providers.reranker import Reranker
 from rag.retrieval.hybrid import HybridRetriever
 
 _logger = get_logger("retrieval.pipeline")
+
+
+@dataclass(slots=True)
+class RetrievalDiagnostics:
+    """Why a query did (or didn't) surface evidence — for admin debugging only.
+
+    Compares retrieval with the access filter (``visible``) against retrieval with no
+    filter (``total_in_tenant``) so an operator can tell "nothing indexed" apart from
+    "indexed but access-policy filtered" — the ambiguity a normal /query intentionally
+    hides from end users.
+    """
+
+    query: str
+    tenant_id: str
+    simulated_roles: list[str] | None
+    total_in_tenant: int
+    visible: int
+    blocked: int
+    blocking_policies: list[str]
+    blocked_sources: list[str]
 
 
 class RagPipeline:
@@ -116,7 +137,21 @@ class RagPipeline:
             return low_confidence_answer(query, confidence, trace_id=trace_id)
 
         generation = await self._generator.generate(query, reranked)
-        is_fallback = generation.is_insufficient or not generation.is_grounded
+        if generation.is_insufficient or not generation.validation.is_valid:
+            # The model declined (insufficient sentinel) or its answer still failed citation
+            # validation after the corrective retry. Decline cleanly via the fallback policy
+            # rather than surface a partially-grounded answer — this keeps the invariant that
+            # a fallback never carries citations (a half-cited answer would otherwise leak them).
+            _logger.info(
+                "ungrounded_fallback",
+                tenant_id=tenant_id,
+                insufficient=generation.is_insufficient,
+                invalid_tags=generation.validation.invalid_tags,
+                uncited=len(generation.validation.uncited_sentences),
+                confidence=round(confidence.value, 3),
+            )
+            return low_confidence_answer(query, confidence, trace_id=trace_id)
+
         _logger.info(
             "answered",
             tenant_id=tenant_id,
@@ -124,13 +159,51 @@ class RagPipeline:
             reranked=len(reranked),
             confidence=round(confidence.value, 3),
             citations=len(generation.validation.citations),
-            fallback=is_fallback,
         )
         return Answer(
             query=query,
             text=generation.text,
             citations=generation.validation.citations,
             confidence=confidence,
-            is_fallback=is_fallback,
+            is_fallback=False,
             trace_id=trace_id,
+        )
+
+    async def diagnose_retrieval(
+        self,
+        query: str,
+        *,
+        tenant_id: str,
+        simulate_roles: Sequence[str] | None,
+    ) -> RetrievalDiagnostics:
+        """Admin diagnostic: how many chunks match the tenant vs. are visible to ``simulate_roles``.
+
+        Runs retrieval once unfiltered (everything in the tenant) and once with the access
+        filter for the given roles, then reports the gap and the access policies that block
+        the difference. Used to explain an empty /query result.
+        """
+        k = self._settings.top_k
+        unfiltered = await self._retriever.retrieve(
+            query, tenant_id=tenant_id, top_k=k, access_roles=None
+        )
+        visible = await self._retriever.retrieve(
+            query, tenant_id=tenant_id, top_k=k, access_roles=simulate_roles
+        )
+        visible_ids = {r.chunk.chunk_id for r in visible}
+        blocked = [r for r in unfiltered if r.chunk.chunk_id not in visible_ids]
+        blocking_policies = sorted(
+            {p for r in blocked for p in r.chunk.metadata.access_policy}
+        )
+        blocked_sources = sorted(
+            {r.chunk.metadata.source_uri for r in blocked if r.chunk.metadata.source_uri}
+        )
+        return RetrievalDiagnostics(
+            query=query,
+            tenant_id=tenant_id,
+            simulated_roles=list(simulate_roles) if simulate_roles is not None else None,
+            total_in_tenant=len(unfiltered),
+            visible=len(visible),
+            blocked=len(blocked),
+            blocking_policies=blocking_policies,
+            blocked_sources=blocked_sources,
         )

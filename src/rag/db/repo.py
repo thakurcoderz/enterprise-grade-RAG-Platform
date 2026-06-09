@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag.db.models import ChunkRow, DocumentRow, DocumentVersionRow
-from rag.domain.models import Chunk, Document
+from rag.domain.models import Chunk, Document, DocumentMetadata, SourceType
 
 
 class IngestStatus(StrEnum):
@@ -135,6 +135,46 @@ class DocumentRepository:
         if tenant_id is not None:
             stmt = stmt.where(DocumentRow.tenant_id == tenant_id)
         return int((await self._session.execute(stmt)).scalar_one())
+
+    async def list_current_documents(
+        self, *, tenant_id: str | None = None, limit: int | None = None, offset: int = 0
+    ) -> list[Document]:
+        """Reconstruct domain :class:`Document` objects from each doc's *current* version.
+
+        Used by the re-index/migration flow to re-embed the live corpus under a new
+        embedding model. Documents without a current version are skipped.
+        """
+        stmt = select(DocumentRow, DocumentVersionRow).join(
+            DocumentVersionRow,
+            DocumentRow.current_version_id == DocumentVersionRow.version_id,
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(DocumentRow.tenant_id == tenant_id)
+        stmt = stmt.order_by(DocumentRow.created_at).offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
+
+        documents: list[Document] = []
+        for row, version in (await self._session.execute(stmt)).all():
+            documents.append(
+                Document(
+                    document_id=row.document_id,
+                    version_id=version.version_id,
+                    title=row.title,
+                    text=version.text,
+                    content_hash=version.content_hash,
+                    metadata=DocumentMetadata(
+                        source=SourceType(row.source),
+                        source_uri=row.source_uri,
+                        author=row.author,
+                        trust_score=row.trust_score,
+                        access_policy=list(row.access_policy),
+                        tenant_id=row.tenant_id,
+                        extra=dict(row.extra),
+                    ),
+                )
+            )
+        return documents
 
     # -- internals ---------------------------------------------------------
 

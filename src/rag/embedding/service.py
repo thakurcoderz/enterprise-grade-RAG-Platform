@@ -44,6 +44,11 @@ class IndexingService:
         self._store = vector_store
         self._sparse = sparse_encoder
 
+    @property
+    def embedding_version(self) -> str:
+        """Embedding model/version stamped onto chunks (used by re-index migrations)."""
+        return self._embedder.version
+
     async def index_document(self, doc: Document) -> list[Chunk]:
         spans = self._chunker.split(doc.text)
         if not spans:

@@ -1,8 +1,9 @@
-"""Request middleware: assigns a trace id and emits per-request access logs.
+"""Request middleware: assigns a trace id, emits access logs, and records metrics.
 
 Each request gets a ``trace_id`` (honoring an inbound ``X-Trace-Id`` header if present)
-which is bound to the logging context and echoed back on the response. Phase 7 extends
-this to full OpenTelemetry spans; the trace id established here becomes the root span id.
+which is bound to the logging context and echoed back on the response. The middleware also
+records Prometheus request count + latency (labeled by the matched route template, not the
+raw path, to keep cardinality bounded). The trace id is the future OpenTelemetry root span.
 """
 
 from __future__ import annotations
@@ -16,14 +17,21 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from rag.observability.logging import get_logger, trace_id_var
+from rag.observability.metrics import http_request_duration_seconds, http_requests_total
 
 _logger = get_logger("api.request")
 
 TRACE_HEADER = "X-Trace-Id"
 
 
+def _route_path(request: Request) -> str:
+    """Matched route template (low cardinality), falling back to the raw path."""
+    route = request.scope.get("route")
+    return getattr(route, "path", request.url.path)
+
+
 class TraceContextMiddleware(BaseHTTPMiddleware):
-    """Bind a trace id per request and log latency/outcome."""
+    """Bind a trace id per request and record latency/outcome (logs + metrics)."""
 
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -46,13 +54,19 @@ class TraceContextMiddleware(BaseHTTPMiddleware):
         finally:
             trace_id_var.reset(token)
 
-        elapsed_ms = (time.perf_counter() - start) * 1000
+        elapsed = time.perf_counter() - start
+        route = _route_path(request)
+        http_request_duration_seconds.labels(method=request.method, path=route).observe(elapsed)
+        http_requests_total.labels(
+            method=request.method, path=route, status=str(response.status_code)
+        ).inc()
+
         response.headers[TRACE_HEADER] = trace_id
         _logger.info(
             "request_completed",
             method=request.method,
             path=request.url.path,
             status_code=response.status_code,
-            elapsed_ms=round(elapsed_ms, 2),
+            elapsed_ms=round(elapsed * 1000, 2),
         )
         return response
