@@ -9,7 +9,7 @@ flows simply leave them unset.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,6 +83,20 @@ class LLMProvider(ABC):
         max_tokens: int | None = None,
     ) -> str:
         """Return the assistant message text for the given system+user prompt."""
+
+    # Declared as a plain def (not async def): implementations are async generators
+    # (async def ... yield), which satisfy the AsyncIterator[str] return type while
+    # keeping the method abstract.
+    @abstractmethod
+    def complete_stream(
+        self,
+        *,
+        system: str,
+        user: str,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[str]:
+        """Yield assistant message text deltas as they are generated."""
 
 
 class VectorStore(ABC):

@@ -6,12 +6,14 @@ with the *raw* text the user typed; retrieval uses the *condensed* standalone qu
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from rag.domain.models import Answer
 from rag.generation.condense import QuestionCondenser
 from rag.retrieval.pipeline import RagPipeline
+from rag.retrieval.stream import FinalEvent, StreamEvent
 
 
 def title_for(first_user_message: str, *, max_len: int = 60) -> str:
@@ -77,4 +79,52 @@ async def run_turn(
         citations=citations,
         confidence=confidence,
         is_fallback=answer.is_fallback,
+    )
+
+
+async def run_turn_stream(
+    repo: _Repo,
+    condenser: QuestionCondenser,
+    pipeline: RagPipeline,
+    *,
+    conversation_id: str,
+    tenant_id: str,
+    access_roles: Sequence[str] | None,
+    text: str,
+    trace_id: str | None,
+) -> AsyncIterator[StreamEvent]:
+    """Streamed turn: relay pipeline events, persist user + assistant messages.
+
+    If the conversation already ends with an unanswered user message (the new-chat first
+    turn, or a turn whose previous stream failed), that message *is* the current turn — we
+    resume it instead of persisting a duplicate. Otherwise we persist ``text`` as the user
+    turn before generating. The assistant message is persisted once, after ``FinalEvent``.
+    """
+    prior = await repo.messages(conversation_id)
+    if prior and prior[-1].role == "user":
+        history = [(m.role, m.content) for m in prior[:-1]]
+        user_text = prior[-1].content
+    else:
+        history = [(m.role, m.content) for m in prior]
+        await repo.add_message(conversation_id, role="user", content=text)
+        user_text = text
+
+    standalone = await condenser.condense(history, user_text)
+
+    final: Answer | None = None
+    async for ev in pipeline.answer_stream(
+        standalone, tenant_id=tenant_id, access_roles=access_roles, trace_id=trace_id
+    ):
+        if isinstance(ev, FinalEvent):
+            final = ev.answer
+        yield ev
+    assert final is not None  # answer_stream always ends with FinalEvent
+
+    await repo.add_message(
+        conversation_id,
+        role="assistant",
+        content=final.text,
+        citations=[c.model_dump() for c in final.citations],
+        confidence=final.confidence.model_dump() if final.confidence else None,
+        is_fallback=final.is_fallback,
     )

@@ -42,14 +42,15 @@ def test_create_then_list_then_get(client):
     created = client.post("/conversations", json={"first_message": "What is X?"}).json()
     cid = created["conversation_id"]
     assert created["title"] == "What is X?"
+    # create now persists only the user message; the assistant reply comes via /stream
     assert created["messages"][0]["role"] == "user"
-    assert created["messages"][1]["role"] == "assistant"
+    assert len(created["messages"]) == 1
 
     listed = client.get("/conversations").json()
     assert any(c["conversation_id"] == cid for c in listed["conversations"])
 
     got = client.get(f"/conversations/{cid}").json()
-    assert len(got["messages"]) == 2
+    assert len(got["messages"]) == 1
 
 
 def test_turn_appends_and_returns_assistant(client):
@@ -100,4 +101,4 @@ def test_other_user_cannot_access_existing_conversation(client):
     # alice can still read her conversation intact — no leak, no mutation
     got = client.get(f"/conversations/{cid}").json()
     assert got["conversation_id"] == cid
-    assert len(got["messages"]) == 2  # user + assistant from the initial POST
+    assert len(got["messages"]) == 1  # only the user message (create no longer generates)
