@@ -10,10 +10,11 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from rag.chat.intent import Intent, TurnRouter
 from rag.domain.models import Answer
 from rag.generation.condense import QuestionCondenser
 from rag.retrieval.pipeline import RagPipeline
-from rag.retrieval.stream import FinalEvent, StreamEvent
+from rag.retrieval.stream import FinalEvent, StatusEvent, StreamEvent, TokenEvent
 
 
 def title_for(first_user_message: str, *, max_len: int = 60) -> str:
@@ -86,6 +87,7 @@ async def run_turn_stream(
     repo: _Repo,
     condenser: QuestionCondenser,
     pipeline: RagPipeline,
+    router: TurnRouter,
     *,
     conversation_id: str,
     tenant_id: str,
@@ -99,6 +101,7 @@ async def run_turn_stream(
     turn, or a turn whose previous stream failed), that message *is* the current turn — we
     resume it instead of persisting a duplicate. Otherwise we persist ``text`` as the user
     turn before generating. The assistant message is persisted once, after ``FinalEvent``.
+    Conversational turns (greetings, small-talk) are answered directly without retrieval.
     """
     prior = await repo.messages(conversation_id)
     if prior and prior[-1].role == "user":
@@ -108,6 +111,25 @@ async def run_turn_stream(
         history = [(m.role, m.content) for m in prior]
         await repo.add_message(conversation_id, role="user", content=text)
         user_text = text
+
+    if await router.classify(history, user_text) is Intent.CONVERSATIONAL:
+        yield StatusEvent(phase="generating")
+        parts: list[str] = []
+        async for token in router.respond_stream(history, user_text):
+            parts.append(token)
+            yield TokenEvent(delta=token)
+        reply = "".join(parts)
+        yield FinalEvent(
+            answer=Answer(
+                query=user_text, text=reply, citations=[], confidence=None,
+                is_fallback=False, trace_id=trace_id,
+            )
+        )
+        await repo.add_message(
+            conversation_id, role="assistant", content=reply,
+            citations=[], confidence=None, is_fallback=False,
+        )
+        return
 
     standalone = await condenser.condense(history, user_text)
 

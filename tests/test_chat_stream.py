@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from rag.chat.intent import TurnRouter
 from rag.chat.service import run_turn_stream
 from rag.chunking.semantic import SemanticChunker
 from rag.config import RetrievalSettings
@@ -17,7 +18,7 @@ from rag.providers.memory import HashEmbeddingProvider, InMemoryVectorStore
 from rag.providers.reranker import IdentityReranker
 from rag.retrieval.hybrid import HybridRetriever
 from rag.retrieval.pipeline import RagPipeline
-from rag.retrieval.stream import FinalEvent, TokenEvent
+from rag.retrieval.stream import FinalEvent, StatusEvent, TokenEvent
 from tests.helpers import ScriptedLLM
 
 
@@ -62,12 +63,16 @@ def _condenser() -> QuestionCondenser:
     return QuestionCondenser(ScriptedLLM(["why did the deployment fail?"]))
 
 
+def _router(responses: list[str]) -> TurnRouter:
+    return TurnRouter(ScriptedLLM(responses))
+
+
 async def test_run_turn_stream_persists_user_then_assistant() -> None:
     repo = _FakeRepo()
     answer_text = "The deployment failed due to a database timeout [C1]."
     pipeline = await _pipeline(ScriptedLLM([answer_text]))
     events = [e async for e in run_turn_stream(
-        repo, _condenser(), pipeline,
+        repo, _condenser(), pipeline, _router(["KNOWLEDGE"]),
         conversation_id="c1", tenant_id="default", access_roles=None,
         text="why did the deployment fail?", trace_id=None,
     )]
@@ -83,7 +88,7 @@ async def test_run_turn_stream_resumes_trailing_user_without_duplicating() -> No
     answer_text = "The deployment failed due to a database timeout [C1]."
     pipeline = await _pipeline(ScriptedLLM([answer_text]))
     events = [e async for e in run_turn_stream(
-        repo, _condenser(), pipeline,
+        repo, _condenser(), pipeline, _router(["KNOWLEDGE"]),
         conversation_id="c1", tenant_id="default", access_roles=None,
         text="why did the deployment fail?", trace_id=None,
     )]
@@ -91,3 +96,38 @@ async def test_run_turn_stream_resumes_trailing_user_without_duplicating() -> No
     assert final.answer.citations
     # Exactly one user row (not duplicated) + the new assistant row.
     assert [m.role for m in repo.rows] == ["user", "assistant"]
+
+
+async def test_run_turn_stream_conversational_skips_retrieval() -> None:
+    repo = _FakeRepo()
+
+    class _NoRetrievalPipeline:
+        async def answer_stream(self, *a: object, **k: object):
+            raise AssertionError("retrieval must not run for a conversational turn")
+            yield  # pragma: no cover - makes this an async generator
+
+    events = [e async for e in run_turn_stream(
+        repo, _condenser(), _NoRetrievalPipeline(), _router(["CONVERSATIONAL", "Hey there!"]),
+        conversation_id="c1", tenant_id="default", access_roles=None,
+        text="Hoola amigos", trace_id=None,
+    )]
+    final = [e for e in events if isinstance(e, FinalEvent)][-1]
+    assert final.answer.is_fallback is False
+    assert final.answer.citations == []
+    assert final.answer.confidence is None
+    assert "".join(e.delta for e in events if isinstance(e, TokenEvent)) == "Hey there!"
+    assert [m.role for m in repo.rows] == ["user", "assistant"]
+    assert repo.rows[1].content == "Hey there!"
+
+
+async def test_run_turn_stream_knowledge_still_retrieves() -> None:
+    repo = _FakeRepo()
+    answer_text = "The deployment failed due to a database timeout [C1]."
+    pipeline = await _pipeline(ScriptedLLM([answer_text]))
+    events = [e async for e in run_turn_stream(
+        repo, _condenser(), pipeline, _router(["KNOWLEDGE"]),
+        conversation_id="c1", tenant_id="default", access_roles=None,
+        text="why did the deployment fail?", trace_id=None,
+    )]
+    final = [e for e in events if isinstance(e, FinalEvent)][-1]
+    assert final.answer.citations  # RAG path produced citations
