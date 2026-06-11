@@ -111,6 +111,7 @@ async def test_run_turn_stream_conversational_skips_retrieval() -> None:
         conversation_id="c1", tenant_id="default", access_roles=None,
         text="Hoola amigos", trace_id=None,
     )]
+    assert any(isinstance(e, StatusEvent) and e.phase == "generating" for e in events)
     final = [e for e in events if isinstance(e, FinalEvent)][-1]
     assert final.answer.is_fallback is False
     assert final.answer.citations == []

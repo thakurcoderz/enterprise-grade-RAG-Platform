@@ -47,6 +47,7 @@ async def run_turn(
     repo: _Repo,
     condenser: QuestionCondenser,
     pipeline: RagPipeline,
+    router: TurnRouter,
     *,
     conversation_id: str,
     tenant_id: str,
@@ -58,6 +59,15 @@ async def run_turn(
     history = [(m.role, m.content) for m in prior]
 
     await repo.add_message(conversation_id, role="user", content=text)
+
+    if await router.classify(history, text) is Intent.CONVERSATIONAL:
+        reply = await router.respond(history, text)
+        await repo.add_message(
+            conversation_id, role="assistant", content=reply,
+            citations=[], confidence=None, is_fallback=False,
+        )
+        return TurnResult(role="assistant", content=reply, citations=[],
+                          confidence=None, is_fallback=False)
 
     standalone = await condenser.condense(history, text)
     answer = await pipeline.answer(
