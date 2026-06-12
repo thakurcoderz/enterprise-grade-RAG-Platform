@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag.api.auth import Principal, get_current_principal
-from rag.api.deps import get_condenser, get_rag_pipeline, get_session
+from rag.api.deps import get_condenser, get_rag_pipeline, get_session, get_turn_router
+from rag.chat.intent import TurnRouter
 from rag.chat.service import TurnResult, run_turn, run_turn_stream, title_for
 from rag.db.conversation_repo import ConversationRepository
 from rag.generation.condense import QuestionCondenser
@@ -180,12 +181,13 @@ async def post_message(
     repo: ConversationRepository = Depends(get_conversation_repo),
     condenser: QuestionCondenser = Depends(get_condenser),
     pipeline: RagPipeline = Depends(get_rag_pipeline),
+    router: TurnRouter = Depends(get_turn_router),
     principal: Principal = Depends(get_current_principal),
     session: AsyncSession | None = Depends(get_session),
 ) -> MessageOut:
     await _owned_or_404(repo, conversation_id, principal)
     result: TurnResult = await run_turn(
-        repo, condenser, pipeline,
+        repo, condenser, pipeline, router,
         conversation_id=conversation_id,
         tenant_id=principal.tenant_id,
         access_roles=principal.access_roles,
@@ -208,6 +210,7 @@ async def stream_message(
     repo: ConversationRepository = Depends(get_conversation_repo),
     condenser: QuestionCondenser = Depends(get_condenser),
     pipeline: RagPipeline = Depends(get_rag_pipeline),
+    router: TurnRouter = Depends(get_turn_router),
     principal: Principal = Depends(get_current_principal),
     session: AsyncSession | None = Depends(get_session),
 ) -> StreamingResponse:
@@ -218,7 +221,7 @@ async def stream_message(
     async def body_stream() -> AsyncIterator[str]:
         try:
             async for ev in run_turn_stream(
-                repo, condenser, pipeline,
+                repo, condenser, pipeline, router,
                 conversation_id=conversation_id,
                 tenant_id=principal.tenant_id,
                 access_roles=principal.access_roles,

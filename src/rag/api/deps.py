@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from fastapi import HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rag.chat.intent import TurnRouter
 from rag.generation.condense import QuestionCondenser
 from rag.ingestion.pipeline import IngestionPipeline
 from rag.retrieval.pipeline import RagPipeline
@@ -44,3 +45,10 @@ def get_condenser(request: Request) -> QuestionCondenser:
     if not isinstance(condenser, QuestionCondenser):  # pragma: no cover
         raise HTTPException(status_code=503, detail="condenser unavailable")
     return condenser
+
+
+def get_turn_router(request: Request) -> TurnRouter:
+    router = getattr(request.app.state, "turn_router", None)
+    if not isinstance(router, TurnRouter):  # pragma: no cover - startup failure
+        raise HTTPException(status_code=503, detail="turn router unavailable")
+    return router
