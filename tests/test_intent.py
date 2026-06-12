@@ -37,6 +37,31 @@ async def test_classifier_provider_error_defaults_to_knowledge() -> None:
     assert await clf.classify([], "Hoola amigos") is Intent.KNOWLEDGE
 
 
+async def test_classifier_token_budget_meets_provider_minimum() -> None:
+    # OpenAI/Azure reject max_output_tokens < 16 (400: integer_below_min_value). A smaller
+    # budget fails every classify call and silently routes all turns to KNOWLEDGE (issue #8).
+    captured: dict[str, int | None] = {}
+
+    class _Recorder(ScriptedLLM):
+        async def complete(
+            self,
+            *,
+            system: str,
+            user: str,
+            temperature: float = 0.0,
+            max_tokens: int | None = None,
+        ) -> str:
+            captured["max_tokens"] = max_tokens
+            return await super().complete(
+                system=system, user=user, temperature=temperature, max_tokens=max_tokens
+            )
+
+    clf = IntentClassifier(_Recorder(["CONVERSATIONAL"]))
+    await clf.classify([], "Hola amigos")
+    assert captured["max_tokens"] is not None
+    assert captured["max_tokens"] >= 16
+
+
 async def test_classifier_passes_recent_history() -> None:
     llm = ScriptedLLM(["CONVERSATIONAL"])
     clf = IntentClassifier(llm)

@@ -42,9 +42,10 @@ _CLASSIFY_SYSTEM = (
 
 
 class IntentClassifier:
-    # Generous enough that "CONVERSATIONAL" never truncates mid-label (a truncated
-    # label would silently misroute to KNOWLEDGE), still a single-word budget.
-    def __init__(self, llm: LLMProvider, *, max_tokens: int = 8) -> None:
+    # Must stay >= 16: OpenAI/Azure reject smaller max_output_tokens outright (400),
+    # which would fail every classify call and silently route all turns to KNOWLEDGE.
+    # 32 also keeps "CONVERSATIONAL" from truncating mid-label on any tokenizer.
+    def __init__(self, llm: LLMProvider, *, max_tokens: int = 32) -> None:
         self._llm = llm
         self._max_tokens = max_tokens
 
