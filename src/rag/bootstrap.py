@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from rag.chat.intent import TurnRouter
 from rag.chunking.semantic import SemanticChunker
 from rag.config import Settings, get_settings
 from rag.db.base import create_engine, create_session_factory
@@ -58,6 +59,7 @@ class AppContext:
     rag_pipeline: RagPipeline
     cache: Cache | None
     condenser: QuestionCondenser
+    turn_router: TurnRouter
     session_factory: object  # async_sessionmaker[AsyncSession]
     _engine: object  # AsyncEngine; typed loosely to avoid import here
 
@@ -66,6 +68,7 @@ class AppContext:
         settings = settings or get_settings()
         embedder = OpenRouterClient(settings.openrouter)
         condenser = QuestionCondenser(embedder)
+        turn_router = TurnRouter(embedder)
         cache = build_cache(settings)
         # Memoize embeddings behind the cache; generation still uses the raw client.
         embed_provider = (
@@ -118,6 +121,7 @@ class AppContext:
             rag_pipeline=rag_pipeline,
             cache=cache,
             condenser=condenser,
+            turn_router=turn_router,
             session_factory=session_factory,
             _engine=engine,
         )

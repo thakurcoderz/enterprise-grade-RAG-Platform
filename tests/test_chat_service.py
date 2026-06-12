@@ -1,5 +1,7 @@
+from rag.chat.intent import TurnRouter
 from rag.chat.service import run_turn, title_for
 from rag.domain.models import Answer, Citation, ConfidenceScore
+from tests.helpers import ScriptedLLM
 
 
 def test_title_for_truncates_on_word_boundary():
@@ -52,7 +54,7 @@ async def test_run_turn_condenses_persists_user_then_assistant():
     )
     repo, condenser, pipeline = _FakeRepo(), _FakeCondenser(), _FakePipeline(answer)
     result = await run_turn(
-        repo, condenser, pipeline,
+        repo, condenser, pipeline, TurnRouter(ScriptedLLM(["KNOWLEDGE"])),
         conversation_id="c1", tenant_id="t1", access_roles=["eng"],
         text="and its limits?", trace_id="tr",
     )
@@ -64,3 +66,23 @@ async def test_run_turn_condenses_persists_user_then_assistant():
                                            "source_uri": None, "label": "C1", "quote": None}]
     assert result.role == "assistant"
     assert result.is_fallback is False
+
+
+async def test_run_turn_conversational_returns_reply_without_pipeline():
+    class _ExplodingPipeline:
+        async def answer(self, *a, **k):
+            raise AssertionError("pipeline must not run for a conversational turn")
+
+    repo, condenser = _FakeRepo(), _FakeCondenser()
+    router = TurnRouter(ScriptedLLM(["CONVERSATIONAL", "Hey there!"]))
+    result = await run_turn(
+        repo, condenser, _ExplodingPipeline(), router,
+        conversation_id="c1", tenant_id="t1", access_roles=["eng"],
+        text="hi there", trace_id="tr",
+    )
+    assert result.content == "Hey there!"
+    assert result.citations == []
+    assert result.confidence is None
+    assert result.is_fallback is False
+    assert [m["role"] for m in repo.added] == ["user", "assistant"]
+    assert repo.added[1]["content"] == "Hey there!"

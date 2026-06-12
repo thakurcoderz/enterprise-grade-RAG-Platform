@@ -10,11 +10,13 @@ import pytest
 
 from rag.api.app import create_app
 from rag.api.auth import Principal, sign_token
-from rag.api.deps import get_condenser, get_rag_pipeline
+from rag.api.deps import get_condenser, get_rag_pipeline, get_turn_router
+from rag.chat.intent import TurnRouter
 from rag.config import SecuritySettings, Settings
 from rag.domain.models import Answer, Citation, ConfidenceScore
 from rag.retrieval.stream import FinalEvent, StatusEvent, StreamEvent, TokenEvent
 from tests._fake_conv_repo import install_fake_conversation_repo
+from tests.helpers import ScriptedLLM
 
 # Shared test token secret (matches conftest.py)
 _TOKEN_SECRET = "test-secret-please-ignore"
@@ -61,7 +63,7 @@ def _auth_headers(subject: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _build_app() -> object:
+def _build_app(turn_router=None) -> object:
     settings = Settings(
         env="development",
         log_level="WARNING",
@@ -70,14 +72,17 @@ def _build_app() -> object:
     app = create_app(settings, build_context=False)
     app.dependency_overrides[get_condenser] = lambda: _FakeCondenser()
     app.dependency_overrides[get_rag_pipeline] = lambda: _FakePipeline()
+    app.dependency_overrides[get_turn_router] = turn_router or (
+        lambda: TurnRouter(ScriptedLLM(["KNOWLEDGE"]))
+    )
     install_fake_conversation_repo(app)
     return app
 
 
 @asynccontextmanager
-async def _async_client() -> AsyncIterator[httpx.AsyncClient]:
+async def _async_client(turn_router=None) -> AsyncIterator[httpx.AsyncClient]:
     """Async httpx client wired to a fresh app instance (no Docker/DB needed)."""
-    app = _build_app()
+    app = _build_app(turn_router)
     transport = httpx.ASGITransport(app=app)  # type: ignore[arg-type]
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
         yield c
@@ -137,3 +142,27 @@ async def test_stream_endpoint_cross_user_404() -> None:
             headers=_auth_headers("bob"),
         ) as resp:
             assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_stream_endpoint_greeting_returns_conversational_final() -> None:
+    factory = lambda: TurnRouter(ScriptedLLM(["CONVERSATIONAL", "Hey there!"]))  # noqa: E731
+    async with _async_client(factory) as client:
+        created = await client.post(
+            "/conversations", json={"first_message": "Hoola amigos"},
+            headers=_auth_headers("alice"),
+        )
+        cid = created.json()["conversation_id"]
+        async with client.stream(
+            "POST", f"/conversations/{cid}/messages/stream",
+            json={"text": "Hoola amigos"}, headers=_auth_headers("alice"),
+        ) as resp:
+            assert resp.status_code == 200
+            body = ""
+            async for chunk in resp.aiter_text():
+                body += chunk
+        assert "event: token" in body
+        assert "event: final" in body
+        assert "Hey there!" in body
+        assert '"is_fallback": false' in body
+        assert '"citations": []' in body

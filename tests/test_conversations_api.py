@@ -3,11 +3,13 @@ from fastapi.testclient import TestClient
 
 from rag.api.app import create_app
 from rag.api.auth import Principal, get_current_principal
-from rag.api.deps import get_condenser, get_rag_pipeline, get_session
+from rag.api.deps import get_condenser, get_rag_pipeline, get_session, get_turn_router
 from rag.api.routes import conversations as conv_routes
+from rag.chat.intent import TurnRouter
 from rag.config import get_settings
 from rag.domain.models import Answer, Citation, ConfidenceScore
 from tests._fake_conv_repo import FakeConversationRepository, install_fake_conversation_repo
+from tests.helpers import ScriptedLLM
 
 
 class _FakeCondenser:
@@ -33,6 +35,7 @@ def client():
     )
     app.dependency_overrides[get_condenser] = lambda: _FakeCondenser()
     app.dependency_overrides[get_rag_pipeline] = lambda: _FakePipeline()
+    app.dependency_overrides[get_turn_router] = lambda: TurnRouter(ScriptedLLM(["KNOWLEDGE"]))
     install_fake_conversation_repo(app)
     with TestClient(app) as c:
         yield c
@@ -72,6 +75,7 @@ def _client_for(subject: str, tenant_id: str = "t1") -> TestClient:
     )
     app.dependency_overrides[get_condenser] = lambda: _FakeCondenser()
     app.dependency_overrides[get_rag_pipeline] = lambda: _FakePipeline()
+    app.dependency_overrides[get_turn_router] = lambda: TurnRouter(ScriptedLLM(["KNOWLEDGE"]))
     # Reuse FakeConversationRepository WITHOUT resetting its class-level store,
     # so alice's data (written via `client`) is visible to this new client.
     app.dependency_overrides[conv_routes.get_conversation_repo] = (
