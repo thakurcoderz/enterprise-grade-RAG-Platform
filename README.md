@@ -4,6 +4,9 @@ Production retrieval-augmented generation: citation-grounded answers over enterp
 document corpora, with hybrid retrieval, reranking, confidence scoring, constrained
 generation, evaluation, observability, and RBAC.
 
+See [`docs/`](docs) for the
+[architecture](docs/architecture.md) and [what makes this enterprise-grade](docs/enterprise-readiness.md).
+
 ## Stack
 
 | Layer | Technology |
