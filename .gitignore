@@ -33,3 +33,6 @@ data/
 
 # Code review graph (tool-local)
 .code-review-graph/
+
+# Local planning notes
+docs/superpowers/

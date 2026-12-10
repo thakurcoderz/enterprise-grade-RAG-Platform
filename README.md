@@ -4,9 +4,6 @@ Production retrieval-augmented generation: citation-grounded answers over enterp
 document corpora, with hybrid retrieval, reranking, confidence scoring, constrained
 generation, evaluation, observability, and RBAC.
 
-See the full delivery plan at
-`~/.claude/plans/prd-enterprise-grade-whimsical-valley.md`.
-
 ## Stack
 
 | Layer | Technology |
