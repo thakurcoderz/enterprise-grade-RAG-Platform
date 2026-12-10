@@ -59,7 +59,7 @@ alembic revision --autogenerate -m "message"  # generate after model changes
 
 ### Authentication & access control
 
-All `/ingest*`, `/query`, and `/admin/*` routes require a **bearer token** (HMAC-signed).
+All `/ingest*`, `/query`, `/conversations*`, and `/admin/*` routes require a **bearer token** (HMAC-signed).
 Send it as `Authorization: Bearer <token>`; in Swagger (`/docs`) click **Authorize** and
 paste the token. The token carries the caller's `tenant_id` and `roles` — these come from
 the token, never the request body, so a caller can only ever touch its own tenant.
@@ -106,6 +106,85 @@ ruff check .
 mypy src
 pytest          # integration tests auto-detect the Docker socket; skip if unavailable
 ```
+
+## API reference (building a front end)
+
+The backend is a plain JSON + SSE API, so any front end (web, mobile, CLI) can sit on top of it.
+Interactive docs are served at **`/docs`** (Swagger UI) and the machine-readable schema at
+**`/openapi.json`**: generate a typed client from it rather than hand-writing types.
+
+Every route except `/health`, `/ready`, `/metrics` and `/auth/dev-token` needs
+`Authorization: Bearer <token>`. Tenant and roles always come from the token. For a browser
+app, allow its origin with `RAG_CORS__ALLOW_ORIGINS` (see above), or keep the token on your own
+server and call the API server to server (Backend-for-Frontend), which keeps the token out of
+the browser.
+
+| Method | Path | Auth | Body → response |
+|---|---|---|---|
+| POST | `/auth/dev-token` | none (dev only) | `{subject, tenant_id, roles[], is_admin}` → `{access_token, token_type, expires_in}` |
+| POST | `/query` | token | `{query}` → `{answer, citations[], is_fallback, confidence, suggestions[], trace_id}` |
+| POST | `/conversations` | token | `{first_message?}` → `{conversation_id, title, messages[]}` |
+| GET | `/conversations` | token | → `{conversations: [{conversation_id, title, updated_at}]}` (caller's own only) |
+| GET | `/conversations/{id}` | token | → `{conversation_id, title, messages[]}` |
+| PATCH | `/conversations/{id}` | token | `{title}` → 204 |
+| DELETE | `/conversations/{id}` | token | → 204 |
+| POST | `/conversations/{id}/messages` | token | `{text}` → one message (no streaming) |
+| POST | `/conversations/{id}/messages/stream` | token | `{text}` → `text/event-stream` (below) |
+| POST | `/ingest` | token | `{documents: [{text, source_uri, title?, author?, trust_score?, access_policy[]?}]}` |
+| POST | `/ingest/file` | token | multipart: `files` (PDF/DOCX/PPTX/XLSX/HTML/MD/TXT), `trust_score?`, `access_policy?` (repeat field) |
+| POST | `/ingest/url` | token | `{urls[], trust_score?, access_policy[]?}`; private/loopback hosts rejected |
+| POST | `/admin/retrieval-diagnostics` | admin token | `{query, simulate_roles?}` → `{total_in_tenant, visible, blocked, blocking_policies[], blocked_sources[]}` |
+| GET | `/health` · `/ready` · `/metrics` | none | liveness · dependency readiness · Prometheus |
+
+All three ingest routes return `{created, new_versions, unchanged, batch_duplicates,
+chunks_written, errors[]}`. Setting `access_policy` or `trust_score` needs the `editor` role.
+
+**Shapes worth knowing.** A message is `{message_id, role, content, citations[], confidence,
+is_fallback, created_at}`. A citation is `{chunk_id, document_id, source_uri, label, quote}`;
+render `label` as the footnote and link `source_uri`. `confidence` is `{value, freshness,
+source_quality, retriever_agreement, semantic_alignment}`, each 0 to 1. When `is_fallback` is
+true the system declined to answer for lack of evidence: show `answer` plus `suggestions`, not
+an error.
+
+**Streaming a chat turn.** `/conversations/{id}/messages/stream` sends Server-Sent Events in
+this order:
+
+```text
+event: status   data: {"phase": "retrieving" | "reranking" | "generating"}   (zero or more)
+event: token    data: {"delta": "..."}                                        (zero or more; append)
+event: final    data: {"text", "citations", "confidence", "is_fallback"}       (exactly one)
+event: error    data: {"message": "..."}                                      (instead of final, on failure)
+```
+
+Treat `final.text` as the canonical answer: it replaces the streamed tokens, because a
+fallback answer arrives with no tokens at all. It is a `POST`, so use `fetch` and read the
+body rather than `EventSource`:
+
+```ts
+const res = await fetch(`${API}/conversations/${id}/messages/stream`, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ text }),
+});
+const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+let buf = "";
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buf += value;
+  let i;
+  while ((i = buf.indexOf("\n\n")) >= 0) {
+    const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+    const event = frame.match(/^event: (.*)$/m)?.[1];
+    const data = JSON.parse(frame.match(/^data: (.*)$/m)?.[1] ?? "{}");
+    // event: "status" | "token" | "final" | "error"
+  }
+}
+```
+
+**Errors.** `401` missing or invalid token, `403` missing role (editor or admin), `404`
+conversation not found or not yours, `422` validation (FastAPI's `detail` array). Every
+response carries an `X-Trace-Id` header; quote it when reporting a problem.
 
 ## Project layout
 
